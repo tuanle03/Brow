@@ -342,6 +342,7 @@ final class ClaudeCodeStore: ObservableObject {
         guard let id = payload.sessionID else { return }
         let trimmed = payload.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        guard payload.isFromUser else { return touchSession(id: id, projectDirectory: payload.cwd) }
         let now = Date()
         if var existing = sessions[id] {
             existing.lastEventAt = now

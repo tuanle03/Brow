@@ -20,6 +20,10 @@ enum SessionOrigin: String, Codable, Sendable, Equatable {
 /// yet ported to Brow and unused by `isVisibleInIsland`. Add them back
 /// field-for-field when a later task's bridge/reducer actually needs them.
 struct ClaudeSessionMetadata: Codable, Sendable, Equatable {
+    /// The name the user gave the session (`/rename`).
+    var customTitle: String?
+    /// The name Claude Code gave it (see `ClaudeTranscript`).
+    var generatedTitle: String?
     var transcriptPath: String?
     var initialUserPrompt: String?
     var lastUserPrompt: String?
@@ -29,6 +33,8 @@ struct ClaudeSessionMetadata: Codable, Sendable, Equatable {
     var model: String?
 
     init(
+        customTitle: String? = nil,
+        generatedTitle: String? = nil,
         transcriptPath: String? = nil,
         initialUserPrompt: String? = nil,
         lastUserPrompt: String? = nil,
@@ -37,6 +43,8 @@ struct ClaudeSessionMetadata: Codable, Sendable, Equatable {
         currentToolInputPreview: String? = nil,
         model: String? = nil
     ) {
+        self.customTitle = customTitle
+        self.generatedTitle = generatedTitle
         self.transcriptPath = transcriptPath
         self.initialUserPrompt = initialUserPrompt
         self.lastUserPrompt = lastUserPrompt
@@ -51,6 +59,8 @@ struct ClaudeSessionMetadata: Codable, Sendable, Equatable {
     func merged(onto old: ClaudeSessionMetadata?) -> ClaudeSessionMetadata {
         guard let old else { return self }
         return ClaudeSessionMetadata(
+            customTitle: customTitle ?? old.customTitle,
+            generatedTitle: generatedTitle ?? old.generatedTitle,
             transcriptPath: transcriptPath ?? old.transcriptPath,
             initialUserPrompt: old.initialUserPrompt ?? initialUserPrompt,
             lastUserPrompt: lastUserPrompt ?? old.lastUserPrompt,

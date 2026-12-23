@@ -150,6 +150,8 @@ struct SessionStartPayload: Codable, Equatable {
     /// "startup" | "resume" | "clear" | "compact"
     let source: String?
     let model: String?
+    /// The name the user gave the session, if any.
+    let sessionTitle: String?
 
     enum CodingKeys: String, CodingKey {
         case sessionID         = "session_id"
@@ -157,6 +159,7 @@ struct SessionStartPayload: Codable, Equatable {
         case projectDirectory  = "project_dir"
         case source
         case model
+        case sessionTitle      = "session_title"
     }
 }
 
@@ -177,7 +180,7 @@ struct SessionEndPayload: Codable, Equatable {
     }
 }
 
-/// Fires every time the user submits a prompt to Claude Code. Brow uses
+/// Fires every time a prompt is submitted to Claude Code. Brow uses
 /// the latest prompt as the "You: …" subtitle in the Monitor row so the
 /// task list reads like a TODO list of asks. Only the text is meaningful
 /// for us; we don't echo anything back to Claude.
@@ -185,27 +188,46 @@ struct UserPromptSubmitPayload: Codable, Equatable {
     let sessionID: String?
     let prompt: String
     let cwd: String?
+    /// The name the user gave the session, if any.
+    let sessionTitle: String?
 
     enum CodingKeys: String, CodingKey {
         case sessionID = "session_id"
         case prompt
         case cwd
+        case sessionTitle = "session_title"
     }
+
+    /// The hook also fires for turns Claude Code starts on its own (a finished
+    /// background task, a subagent reporting back). Nothing in the payload says
+    /// so except how the text begins.
+    var isFromUser: Bool {
+        let text = prompt.drop(while: \.isWhitespace)
+        return !Self.injectedOpenings.contains { text.hasPrefix($0) }
+    }
+
+    private static let injectedOpenings = [
+        "<task-notification", "<agent-message", "<teammate-message", "<cross-session-message",
+        "<system-reminder", "<local-command-", "<command-name", "<command-message", "<bash-",
+        "[MESSAGE FROM NON-USER SOURCE", "[SYSTEM NOTIFICATION - NOT USER INPUT",
+        "[Your previous response had no visible output",
+    ]
 }
 
 /// Fires when Claude finishes its response and yields back to the user.
-/// Claude Code does not include a user-facing message here, so the toast
-/// Brow shows is generic ("Claude is done"). `cwd` lets us label the toast
-/// with the project the response came from.
+/// `cwd` labels it with the project the response came from.
 struct StopPayload: Codable, Equatable {
     let sessionID: String?
     let cwd: String?
     let projectDirectory: String?
+    /// Text of Claude's final response. Older Claude Code versions leave it out.
+    let lastAssistantMessage: String?
 
     enum CodingKeys: String, CodingKey {
-        case sessionID         = "session_id"
+        case sessionID            = "session_id"
         case cwd
-        case projectDirectory  = "project_dir"
+        case projectDirectory     = "project_dir"
+        case lastAssistantMessage = "last_assistant_message"
     }
 }
 
@@ -287,6 +309,13 @@ struct ClaudeCodeIncomingEvent {
     let hookName: String
     let event: ClaudeCodeEvent
     let rawJSON: String
+
+    /// Every hook names its session and that session's transcript file.
+    var transcript: (sessionID: String, path: String)? {
+        struct Common: Decodable { let session_id: String; let transcript_path: String }
+        guard let common = try? JSONDecoder().decode(Common.self, from: Data(rawJSON.utf8)) else { return nil }
+        return (common.session_id, common.transcript_path)
+    }
 
     static func decode(from data: Data) -> ClaudeCodeIncomingEvent? {
         guard let rawString = String(data: data, encoding: .utf8) else { return nil }

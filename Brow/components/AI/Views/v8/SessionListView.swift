@@ -2,14 +2,9 @@
 //  SessionListView.swift
 //  Brow
 //
-//  Task 2.5: the v8 expanded-notch session list — a header (title + a
-//  per-status count summary) over a scrolling, grouped list of
-//  `SessionRowView`s. Reads `AIAppModel.shared.islandSessionSections`
-//  (Task 2.5's pure ranking/grouping/staleness logic) and just renders it;
-//  no ranking/derivation lives in this file.
-//
-//  NOT wired into ContentView yet — that's Task 2.7's job, which also owns
-//  passing a real `TerminalJumpService`-backed `onJump`.
+//  The v8 expanded-notch session list: `SessionRowView`s in titled groups.
+//  Ranking, grouping and staleness live in
+//  `AIAppModel.islandSessionSections`; this file only renders them.
 //
 
 import SwiftUI
@@ -21,88 +16,58 @@ struct SessionListView: View {
     var onJump: (AgentSession) -> Void = { _ in }
 
     var body: some View {
-        // No inner ScrollView: the surrounding `AutoHeightScrollView`
-        // (in `IslandSurfaceView`) measures this content's natural height and
-        // owns the cap + scroll. A nested ScrollView would report a greedy /
-        // bounded height and defeat that measurement.
-        VStack(alignment: .leading, spacing: 0) {
-            header
-
-            ForEach(sections) { section in
-                if group != .none {
-                    sessionSectionHeader(section)
-                }
-                ForEach(section.sessions) { session in
-                    SessionRowView(session: session, onJump: onJump)
-                    if session.id != section.sessions.last?.id {
-                        Divider().overlay(V6Palette.paper.opacity(0.08))
-                    }
-                }
-            }
+        // Ages and the "Just done" group depend on the clock, and nothing else
+        // redraws an open list while its sessions are quiet.
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            // The event that triggered a redraw can be newer than the last tick.
+            list(now: max(context.date, Date()))
         }
         .background(V6Palette.ink)
     }
 
-    private var sections: [IslandSessionSection] {
-        model.islandSessionSections(group: group, sort: sort, now: Date())
-    }
+    // No inner ScrollView: the surrounding `AutoHeightScrollView`
+    // (in `IslandSurfaceView`) measures this content's natural height and
+    // owns the cap + scroll. A nested ScrollView would report a greedy /
+    // bounded height and defeat that measurement.
+    private func list(now: Date) -> some View {
+        let sections = model.islandSessionSections(group: group, sort: sort, now: now)
+            .filter { !$0.sessions.isEmpty }
+        let showsAgent = Set(sections.flatMap { $0.sessions.map(\.tool) }).count > 1
 
-    private var visibleSessions: [AgentSession] {
-        model.surfacedSessions(now: Date())
-    }
-
-    // MARK: - Header
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text("Sessions")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(V6Palette.paper)
-
-            Spacer()
-
-            statusCounts
+        return VStack(alignment: .leading, spacing: 0) {
+            if sections.isEmpty {
+                Text("No Claude Code session is open.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(V6Palette.paper.opacity(0.6))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+            }
+            ForEach(sections) { section in
+                sectionHeader(section)
+                    .padding(.top, section.id == sections.first?.id ? 4 : 12)
+                ForEach(section.sessions) { session in
+                    SessionRowView(session: session, now: now, showsAgent: showsAgent, onJump: onJump)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 6)
+    }
+
+    private func sectionHeader(_ section: IslandSessionSection) -> some View {
+        HStack(spacing: 6) {
+            Text(section.title)
+                .fontWeight(.semibold)
+            Text("\(section.sessions.count)")
+                .monospacedDigit()
+                .opacity(0.75)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(V6Palette.paper.opacity(0.65))
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    private var statusCounts: some View {
-        let sessions = visibleSessions
-        let attentionCount = sessions.filter(\.phase.requiresAttention).count
-        let runningCount = sessions.filter { $0.phase == .running }.count
-
-        return HStack(spacing: 8) {
-            if attentionCount > 0 {
-                countBadge(attentionCount, tint: IslandStatus.waiting)
-            }
-            if runningCount > 0 {
-                countBadge(runningCount, tint: IslandStatus.running)
-            }
-            Text("\(sessions.count)")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(V6Palette.paper.opacity(0.5))
-        }
-    }
-
-    private func countBadge(_ count: Int, tint: Color) -> some View {
-        HStack(spacing: 3) {
-            Circle().fill(tint).frame(width: 6, height: 6)
-            Text("\(count)")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(V6Palette.paper.opacity(0.8))
-        }
-    }
-
-    // MARK: - Section header
-
-    private func sessionSectionHeader(_ section: IslandSessionSection) -> some View {
-        Text(section.title.uppercased())
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(V6Palette.paper.opacity(0.4))
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
+        .padding(.bottom, 3)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

@@ -80,7 +80,7 @@ struct SessionState: Equatable, Sendable {
                 // `SessionStart` also fires on compact and resume, with the same
                 // id: it is the same conversation, so keep what is known.
                 jumpTarget: payload.jumpTarget ?? previous?.jumpTarget,
-                claudeMetadata: payload.claudeMetadata ?? previous?.claudeMetadata,
+                claudeMetadata: payload.claudeMetadata?.merged(onto: previous?.claudeMetadata) ?? previous?.claudeMetadata,
                 codexMetadata: payload.codexMetadata ?? previous?.codexMetadata,
                 isRemote: payload.isRemote,
                 isHookManaged: payload.origin == .live
@@ -158,6 +158,9 @@ struct SessionState: Equatable, Sendable {
             session.updatedAt = payload.timestamp
             if payload.isSessionEnd == true {
                 session.isSessionEnded = true
+            }
+            if let message = payload.lastAssistantMessage {
+                session.claudeMetadata = ClaudeSessionMetadata(lastAssistantMessage: message).merged(onto: session.claudeMetadata)
             }
             upsert(session)
 

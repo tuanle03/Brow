@@ -72,6 +72,7 @@ enum ClaudeEventMapping {
                 summary: sessionStartSummary(source: p.source),
                 timestamp: timestamp,
                 jumpTarget: context.flatMap { JumpTarget(context: $0, cwd: cwd) },
+                claudeMetadata: p.sessionTitle.map { ClaudeSessionMetadata(customTitle: $0) },
                 keepsTurn: p.source == "compact"
             )
             return [.sessionStarted(started)]
@@ -91,9 +92,10 @@ enum ClaudeEventMapping {
             guard let sessionID = p.sessionID else { return [] }
             let trimmed = p.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return [] }
+            let isFromUser = p.isFromUser
             let activity = SessionActivityUpdated(
                 sessionID: sessionID,
-                summary: "You: \(short(trimmed, max: 80))",
+                summary: isFromUser ? "You: \(short(trimmed, max: 80))" : "Continuing after background work.",
                 phase: .running,
                 timestamp: timestamp,
                 title: titleFromCwd(p.cwd)
@@ -102,7 +104,11 @@ enum ClaudeEventMapping {
             // sending both on every prompt is safe.
             let metadata = SessionMetadataUpdated(
                 sessionID: sessionID,
-                claudeMetadata: ClaudeSessionMetadata(initialUserPrompt: trimmed, lastUserPrompt: trimmed),
+                claudeMetadata: ClaudeSessionMetadata(
+                    customTitle: p.sessionTitle,
+                    initialUserPrompt: isFromUser ? trimmed : nil,
+                    lastUserPrompt: isFromUser ? trimmed : nil
+                ),
                 timestamp: timestamp
             )
             return [.activityUpdated(activity), .sessionMetadataUpdated(metadata)]
@@ -136,7 +142,8 @@ enum ClaudeEventMapping {
             let completed = SessionCompleted(
                 sessionID: sessionID,
                 summary: "Claude finished responding.",
-                timestamp: timestamp
+                timestamp: timestamp,
+                lastAssistantMessage: p.lastAssistantMessage
             )
             return [.sessionCompleted(completed)]
 
