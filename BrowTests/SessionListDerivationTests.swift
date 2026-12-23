@@ -166,23 +166,37 @@ final class SessionListDerivationTests: XCTestCase {
     func testRowWithoutAPromptShowsTheProject() {
         let row = session(opening: nil, latest: nil, phase: .running, summary: "Session started.")
         XCTAssertEqual(row.rowTitle, "shop")
-        XCTAssertEqual(row.rowSubtitle, "Session started.")
+        XCTAssertNil(row.rowProject, "the project is already the title")
+        XCTAssertEqual(row.rowDetail, "Session started.")
     }
 
     func testRowTitleIsTheOpeningPromptOnOneLine() {
         let running = session(opening: "Fix\n  rounding", latest: "Fix\n  rounding", phase: .running, summary: "You: Fix")
         XCTAssertEqual(running.rowTitle, "Fix rounding")
-        XCTAssertEqual(running.rowSubtitle, "shop", "the only prompt is already the title")
+        XCTAssertEqual(running.rowProject, "shop")
+        XCTAssertEqual(running.rowDetail, "", "the only prompt is already the title")
 
         let done = session(opening: "Fix rounding", latest: "Fix rounding", phase: .completed, summary: "All green.")
-        XCTAssertEqual(done.rowSubtitle, "shop · All green.")
+        XCTAssertEqual(done.rowDetail, "All green.")
     }
 
-    func testRowSubtitleShowsTheLatestPromptUnlessAttentionIsNeeded() {
+    func testRowDetailShowsTheLatestPromptUnlessAttentionIsNeeded() {
         let later = session(opening: "Fix rounding", latest: "Add tests", phase: .running, summary: "You: Add tests")
-        XCTAssertEqual(later.rowSubtitle, "shop · You: Add tests")
+        XCTAssertEqual(later.rowDetail, "You: Add tests")
 
         let asking = session(opening: "Fix rounding", latest: "Add tests", phase: .waitingForApproval, summary: "npm test")
-        XCTAssertEqual(asking.rowSubtitle, "shop · npm test")
+        XCTAssertEqual(asking.rowDetail, "npm test")
+    }
+
+    func testAttachmentMarkersAreNotPartOfAPrompt() {
+        let row = session(opening: "[Image #1] make it readable [Image: source: /tmp/a b.png]", latest: "[Image #3]", phase: .running, summary: "You: x")
+        XCTAssertEqual(row.rowTitle, "make it readable")
+        XCTAssertEqual(row.rowDetail, "You: sent an image")
+    }
+
+    func testAgeIsShort() {
+        let row = AgentSession(id: "s", tool: .claudeCode, updatedAt: ts(0))
+        let ages = [-5, 0, 59, 60, 584, 3_599, 3_600, 86_399, 86_400, 200_000].map { row.shortAge(now: ts($0)) }
+        XCTAssertEqual(ages, ["now", "now", "now", "1m", "9m", "59m", "1h", "23h", "1d", "2d"])
     }
 }

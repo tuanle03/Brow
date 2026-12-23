@@ -2,14 +2,9 @@
 //  SessionRowView.swift
 //  Brow
 //
-//  Task 2.5: one row in the v8 session list — a phase-tinted state dot,
-//  the title (`AgentSession.rowTitle`: the opening prompt), a one-line
-//  subtitle (project, then status), and a trailing agent chip + relative age +
-//  detail chevron. Built directly against Brow's own v8 palette
-//  (`V6Palette`, `IslandStatus.tint(for:)`, `AgentTool.brandColor`) — the
-//  reference's `IslandSessionRow` (`IslandPanelView.swift`) isn't present
-//  in this repo's vendored reference checkout, so this is a from-scratch
-//  layout following the brief's row spec rather than a line-for-line port.
+//  One row in the v8 session list: a state dot, what the session is about
+//  (`AgentSession.rowTitle`), where it stands (`rowProject`, `rowDetail`), and
+//  how long ago it last moved.
 //
 //  "Jump-first, spatial-split" semantics: the row body is one button that
 //  invokes `onJump` (`ContentView` wires it to `TerminalJumpService`). The
@@ -20,12 +15,19 @@ import SwiftUI
 
 struct SessionRowView: View {
     var session: AgentSession
+    var now = Date()
+    /// Only worth the space when the list mixes agents.
+    var showsAgent = false
     var onJump: (AgentSession) -> Void = { _ in }
 
     @State private var isExpanded = false
     @State private var isHovering = false
 
-    private var tint: Color { IslandStatus.tint(for: session.phase) }
+    /// A session that finished a while ago is as quiet as an idle one, which
+    /// leaves color to the rows that are working or need the user.
+    private var tint: Color {
+        session.isStaleCompleted(now: now) ? IslandStatus.idle : IslandStatus.tint(for: session.phase)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -41,7 +43,7 @@ struct SessionRowView: View {
                     .padding(.leading, 18)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 7)
         .padding(.horizontal, 16)
         .background(V6Palette.paper.opacity(isHovering ? 0.06 : 0))
         .background(V6Palette.ink)
@@ -61,19 +63,25 @@ struct SessionRowView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Text(session.rowSubtitle)
+                subtitle
                     .font(.system(size: 11))
-                    .foregroundStyle(V6Palette.paper.opacity(0.6))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
 
             Spacer(minLength: 8)
 
-            agentChip
+            if showsAgent { agentChip }
             ageLabel
         }
         .contentShape(Rectangle())
+    }
+
+    private var subtitle: Text {
+        let detail = Text(session.rowDetail).foregroundStyle(V6Palette.paper.opacity(0.6))
+        guard let project = session.rowProject else { return detail }
+        let name = Text(project).fontWeight(.medium).foregroundStyle(V6Palette.paper.opacity(0.85))
+        return session.rowDetail.isEmpty ? name : name + Text("  ") + detail
     }
 
     private var agentChip: some View {
@@ -86,10 +94,11 @@ struct SessionRowView: View {
     }
 
     private var ageLabel: some View {
-        Text(session.updatedAt, style: .relative)
-            .font(.system(size: 10, design: .monospaced))
-            .foregroundStyle(V6Palette.paper.opacity(0.5))
+        Text(session.shortAge(now: now))
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(V6Palette.paper.opacity(0.6))
             .fixedSize()
+            .accessibilityLabel(Text(session.updatedAt, format: .relative(presentation: .named)))
     }
 
     private var chevronButton: some View {
@@ -103,14 +112,15 @@ struct SessionRowView: View {
                 .frame(width: 16, height: 16)
         }
         .buttonStyle(.plain)
+        .help(isExpanded ? "Hide details" : "Show details")
     }
 
     /// Expanded detail. The earlier duplicate-line fix left this returning
     /// nil for any running/completed session, so the chevron toggled an empty
     /// view — nothing happened. Now it shows real per-session context, each
     /// line omitted when its field is empty (the session id always renders, so
-    /// expand is never blank). `spotlightWorkspaceName` is already the row
-    /// title, so the working directory here is the full path, not the name.
+    /// expand is never blank). The row already names the project, so the
+    /// working directory here is the full path.
     @ViewBuilder
     private var detail: some View {
         VStack(alignment: .leading, spacing: 3) {

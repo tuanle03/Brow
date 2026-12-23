@@ -130,6 +130,17 @@ final class ClaudeCodeBridge: ObservableObject {
         }
     }
 
+    /// Reads the file off the main actor. The result comes back after the event
+    /// itself was folded in, because every branch of `handle` does that before
+    /// it first suspends.
+    private func refreshTitle(for event: ClaudeCodeIncomingEvent) {
+        Task.detached(priority: .utility) {
+            guard let transcript = event.transcript,
+                  let title = ClaudeTranscript.generatedTitle(path: transcript.path) else { return }
+            await AIAppModel.shared.setGeneratedTitle(title, sessionID: transcript.sessionID)
+        }
+    }
+
     /// Routes the request based on path. For now `POST /event` is the only
     /// endpoint Brow honours; everything else gets a 404.
     private func handle(request: HTTPRequest) async -> HTTPResponse {
@@ -162,6 +173,7 @@ final class ClaudeCodeBridge: ObservableObject {
             // actor (see `receive`'s `Task { @MainActor in ... }`), so no
             // extra hop is needed to reach `@MainActor AIAppModel`.
             let mirroredEvents = ClaudeEventMapping.mapClaudeEvent(parsed, context: envelope.context)
+            refreshTitle(for: parsed)
 
             switch parsed.event {
             case .sessionStart(let payload):

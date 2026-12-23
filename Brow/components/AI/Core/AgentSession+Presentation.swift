@@ -49,9 +49,19 @@ extension AgentSession {
     }
 
     /// Row title: what the session is about, so that several sessions in one
-    /// project can be told apart. The project name until a prompt is known.
+    /// project can be told apart. The name the user gave it, else the one Claude
+    /// Code gave it, else the opening prompt, else the project.
     var rowTitle: String {
-        openingPrompt.map(Self.oneLine) ?? spotlightWorkspaceName
+        [claudeMetadata?.customTitle, claudeMetadata?.generatedTitle]
+            .compactMap { $0 }.map(Self.oneLine).first { !$0.isEmpty }
+            ?? openingPrompt.map(Self.promptLine).flatMap { $0.isEmpty ? nil : $0 }
+            ?? spotlightWorkspaceName
+    }
+
+    /// The project, unless it already is the title.
+    var rowProject: String? {
+        let project = spotlightWorkspaceName
+        return project.isEmpty || project == rowTitle ? nil : project
     }
 
     /// The most recent user prompt for this session (latest, else the
@@ -72,26 +82,54 @@ extension AgentSession {
         return tool
     }
 
-    /// One-line row subtitle: the project (when the title is a prompt), then
-    /// what is being asked for, the latest prompt, or the current status —
-    /// never a repeat of the title.
-    var rowSubtitle: String {
-        guard let openingPrompt else { return summary }
-        var parts = [spotlightWorkspaceName]
-        if phase.requiresAttention {
-            parts.append(summary)
-        } else if let latest = latestUserPromptText, latest != openingPrompt {
-            parts.append("You: \(Self.oneLine(latest))")
-        } else if !summary.hasPrefix("You: ") {
-            parts.append(summary)
+    /// Where the session stands, next to the project: what is being asked for,
+    /// what Claude answered, or the latest prompt. Never a repeat of the title,
+    /// so it can be empty.
+    var rowDetail: String {
+        if phase.requiresAttention { return summary }
+        if phase != .running, let answer = claudeMetadata?.lastAssistantMessage.map(Self.plainLine), !answer.isEmpty {
+            return answer
         }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        if let latest = latestUserPromptText.map(Self.promptLine), latest != rowTitle {
+            return "You: \(latest.isEmpty ? "sent an image" : latest)"
+        }
+        return summary.hasPrefix("You: ") ? "" : summary
+    }
+
+    /// Time since the last event, short enough for a column: "now", "9m", "2h".
+    func shortAge(now: Date) -> String {
+        let minutes = Int(now.timeIntervalSince(updatedAt)) / 60
+        switch minutes {
+        case ..<1: return "now"
+        case ..<60: return "\(minutes)m"
+        case ..<1_440: return "\(minutes / 60)h"
+        default: return "\(minutes / 1_440)d"
+        }
     }
 
     /// Prompts are often multi-line; a `lineLimit(1)` label would show only the
     /// first line of one.
     private static func oneLine(_ text: String) -> String {
         text.prefix(200).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// A prompt without the markers that stand in for attachments. Empty when
+    /// it was nothing but an image.
+    private static func promptLine(_ prompt: String) -> String {
+        oneLine(prompt.prefix(1_000).replacingOccurrences(
+            of: #"\[Image[ :][^\]]*\]|</?pasted_content[^>]*>"#, with: " ", options: .regularExpression
+        ))
+    }
+
+    /// The first line of a Markdown answer, without the markup.
+    private static func plainLine(_ markdown: String) -> String {
+        let line = markdown.split(whereSeparator: \.isNewline).lazy
+            .map { $0.drop { $0.isWhitespace || "#>-".contains($0) } }
+            .first { !$0.isEmpty && !$0.hasPrefix("```") && !$0.hasPrefix("|") }
+        guard let line else { return "" }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        let plain = (try? AttributedString(markdown: String(line), options: options)).map { String($0.characters) }
+        return oneLine(plain ?? String(line))
     }
 
     /// v8 UI-only staleness: keeps `phase` unchanged, but lets callers fold

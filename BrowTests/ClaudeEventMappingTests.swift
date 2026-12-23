@@ -148,4 +148,104 @@ final class ClaudeEventMappingTests: XCTestCase {
         }
         XCTAssertEqual(payload.keepsTurn, true)
     }
+
+    // MARK: - What a session is about
+
+    @MainActor
+    private func fold(_ hooks: [[String: Any]], into model: AIAppModel) throws {
+        for (second, hook) in hooks.enumerated() {
+            let data = try JSONSerialization.data(withJSONObject: hook.merging(["session_id": "s", "cwd": "/tmp/shop"]) { a, _ in a })
+            let decoded = try XCTUnwrap(ClaudeCodeIncomingEvent.decode(from: data))
+            let stamped = ClaudeCodeIncomingEvent(
+                receivedAt: Date(timeIntervalSince1970: Double(second)), hookName: decoded.hookName,
+                event: decoded.event, rawJSON: decoded.rawJSON
+            )
+            model.ingest(ClaudeEventMapping.mapClaudeEvent(stamped, context: nil))
+        }
+    }
+
+    private func prompt(_ text: String) -> [String: Any] {
+        ["hook_event_name": "UserPromptSubmit", "prompt": text]
+    }
+
+    /// `UserPromptSubmit` also fires for turns Claude Code starts on its own.
+    /// Those keep the session running but are not something the user asked.
+    @MainActor
+    func testPromptsClaudeCodeSendsItselfAreNotTheUsers() throws {
+        let injected = [
+            "<task-notification>\n<task-id>b1</task-id>",
+            "<agent-message from=\"a1\">\n[Subagent hand-back]",
+            "  <system-reminder>\nnote",
+            "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated event",
+        ]
+        for text in injected {
+            let model = AIAppModel()
+            try fold([prompt(text)], into: model)
+            let onlyInjected = try XCTUnwrap(model.state.sessionsByID["s"])
+            XCTAssertEqual(onlyInjected.phase, .running, text)
+            XCTAssertEqual(onlyInjected.rowTitle, "shop", text)
+            XCTAssertFalse(onlyInjected.rowDetail.contains("<"), text)
+
+            try fold([prompt("Fix rounding"), prompt("Add tests"), prompt(text)], into: model)
+            let session = try XCTUnwrap(model.state.sessionsByID["s"])
+            XCTAssertEqual(session.rowTitle, "Fix rounding", text)
+            XCTAssertEqual(session.rowDetail, "You: Add tests", text)
+        }
+    }
+
+    @MainActor
+    func testUserPromptsThatLookLikeMarkupAreKept() throws {
+        let model = AIAppModel()
+        try fold([prompt("<button> is misaligned, fix it")], into: model)
+        XCTAssertEqual(model.state.sessionsByID["s"]?.rowTitle, "<button> is misaligned, fix it")
+    }
+
+    @MainActor
+    func testFinishedSessionShowsWhatClaudeAnswered() throws {
+        let model = AIAppModel()
+        try fold([
+            prompt("Fix rounding"),
+            ["hook_event_name": "Stop", "last_assistant_message": "\n## **Fixed** in `cart.rb`\n\nDetails follow."],
+        ], into: model)
+        let session = try XCTUnwrap(model.state.sessionsByID["s"])
+        XCTAssertEqual(session.phase, .completed)
+        XCTAssertEqual(session.rowDetail, "Fixed in cart.rb")
+    }
+
+    @MainActor
+    func testTitlePrefersTheUsersNameThenTheGeneratedOne() throws {
+        let model = AIAppModel()
+        model.setGeneratedTitle("Ghost", sessionID: "s")
+        XCTAssertTrue(model.state.sessionsByID.isEmpty, "a title alone must not create a session")
+
+        try fold([prompt("https://example.com/requests/281 look at this")], into: model)
+        let before = model.state.sessionsByID["s"]?.updatedAt
+        model.setGeneratedTitle("Budget request 281", sessionID: "s")
+        XCTAssertEqual(model.state.sessionsByID["s"]?.rowTitle, "Budget request 281")
+        XCTAssertEqual(model.state.sessionsByID["s"]?.updatedAt, before, "a title is not activity")
+
+        var renamed = prompt("next"); renamed["session_title"] = "Q3 budget"
+        try fold([renamed], into: model)
+        model.setGeneratedTitle("Budget request 281", sessionID: "s")
+        XCTAssertEqual(model.state.sessionsByID["s"]?.rowTitle, "Q3 budget")
+
+        try fold([["hook_event_name": "SessionStart", "source": "compact", "session_title": "Q3 budget"]], into: model)
+        XCTAssertEqual(model.state.sessionsByID["s"]?.claudeMetadata?.lastUserPrompt, "next", "compacting keeps what is known")
+    }
+
+    func testGeneratedTitleIsReadFromTheEndOfTheTranscript() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertNil(ClaudeTranscript.generatedTitle(path: url.path), "missing file")
+
+        let filler = #"{"type":"user","message":{"content":"talks about \"type\":\"ai-title\" itself"}}"# + "\n"
+        let title = { (text: String) in #"{"type":"ai-title","aiTitle":"\#(text)","sessionId":"s"}"# + "\n" }
+        var text = title("Old") + String(repeating: filler, count: 20_000)
+        try Data(text.utf8).write(to: url)
+        XCTAssertNil(ClaudeTranscript.generatedTitle(path: url.path), "only the end of a long file is read")
+
+        text += title("Trước") + title("Checkout — làm tròn") + filler + #"{"type":"ai-title","aiTi"#
+        try Data(text.utf8).write(to: url)
+        XCTAssertEqual(ClaudeTranscript.generatedTitle(path: url.path), "Checkout — làm tròn")
+    }
 }

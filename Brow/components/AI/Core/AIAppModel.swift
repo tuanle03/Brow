@@ -46,6 +46,14 @@ final class AIAppModel {
         dismissedCompletions = dismissedCompletions.filter { state.sessionsByID[$0.key] != nil }
     }
 
+    /// Not an `AgentEvent`: a title is no sign of activity, so it must neither
+    /// touch `updatedAt` nor bring back a session that is gone.
+    func setGeneratedTitle(_ title: String, sessionID: String) {
+        guard var session = state.sessionsByID[sessionID] else { return }
+        session.claudeMetadata = ClaudeSessionMetadata(generatedTitle: title).merged(onto: session.claudeMetadata)
+        state.sessionsByID[sessionID] = session
+    }
+
     /// Updates the reducer only. Does NOT complete any bridge HTTP
     /// continuation — `ClaudeCodeStore` still owns that registry until Task
     /// 1.8's switchover.
