@@ -213,6 +213,8 @@ extension Defaults.Keys {
     static let externalDisplayControl = Key<Bool>("externalDisplayControl", default: true)
     /// "<displayUUID>.brightness" | ".volume" | ".software" → 0…1
     static let externalDisplayLevels = Key<[String: Double]>("externalDisplayLevels", default: [:])
+    /// Display UUID → how its brightness is changed. Missing means automatic.
+    static let externalDisplayMethods = Key<[String: BrightnessMethod]>("externalDisplayMethods", default: [:])
     
     // MARK: Shelf
     static let boringShelf = Key<Bool>("boringShelf", default: true)

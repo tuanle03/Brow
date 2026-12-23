@@ -574,6 +574,58 @@ struct Charge: View {
 //    }
 //}
 
+/// One external display: its brightness, what controls it, and the choice.
+private struct ExternalDisplayRow: View {
+    let display: ExternalDisplay
+    @ObservedObject var control: DisplayControlCenter
+
+    private var hasSpeakers: Bool {
+        control.displayAudioNames.contains(ExternalDisplay.normalizedName(display.name))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(display.name)
+                Spacer()
+                Text(display.statusLabel(hasSpeakers: hasSpeakers))
+                    .foregroundStyle(.secondary)
+            }
+
+            Slider(value: Binding(
+                get: { display.level },
+                set: { control.setBrightness($0, on: display) }
+            ), in: 0...1) {
+                Text("Brightness of \(display.name)")
+            } minimumValueLabel: {
+                Image(systemName: "sun.min")
+            } maximumValueLabel: {
+                Image(systemName: "sun.max")
+            }
+            .labelsHidden()
+
+            Picker("Change brightness with", selection: Binding(
+                get: { display.method },
+                set: { control.setMethod($0, on: display) }
+            )) {
+                Text("Automatic").tag(BrightnessMethod.auto)
+                if display.brightnessWriter != nil {
+                    Text("Monitor (DDC/CI)").tag(BrightnessMethod.ddc)
+                }
+                Text("Software dimming").tag(BrightnessMethod.software)
+            }
+
+            if let explanation = display.fallbackExplanation {
+                Text(explanation)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 struct HUD: View {
     @EnvironmentObject var vm: BrowViewModel
     @Default(.inlineHUD) var inlineHUD
@@ -661,20 +713,16 @@ struct HUD: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(displayControl.displays) { display in
-                        HStack {
-                            Text(display.name)
-                            Spacer()
-                            Text(display.statusLabel(
-                                hasSpeakers: displayControl.displayAudioNames.contains(ExternalDisplay.normalizedName(display.name))
-                            ))
-                            .foregroundStyle(.secondary)
-                        }
+                        ExternalDisplayRow(
+                            display: display,
+                            control: displayControl
+                        )
                     }
                 }
             } header: {
                 Text("External displays")
             } footer: {
-                Text("Brightness follows the display under the pointer. Volume keys drive the monitor's speakers when they are the current sound output. Monitors without DDC/CI are dimmed in software.")
+                Text("The brightness keys act on the screen you are working on. Volume keys drive the monitor's speakers when they are the current sound output. Software dimming can only go below the brightness set on the monitor itself.")
             }
 
             Section {

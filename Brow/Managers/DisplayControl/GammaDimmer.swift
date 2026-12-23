@@ -17,12 +17,12 @@ struct GammaTable: Equatable {
 
 protocol GammaApplying {
     func currentTable(for displayID: CGDirectDisplayID) -> GammaTable?
-    func apply(_ table: GammaTable, to displayID: CGDirectDisplayID)
+    func apply(_ table: GammaTable, to displayID: CGDirectDisplayID) -> Bool
     func restoreSystemTables()
 }
 
 final class GammaDimmer {
-    static let minimumLevel = 0.1
+    static let minimumLevel = BrightnessScale.softwareFloor
 
     private let applier: GammaApplying
     private var originals: [CGDirectDisplayID: GammaTable] = [:]
@@ -31,16 +31,18 @@ final class GammaDimmer {
         self.applier = applier
     }
 
-    func setLevel(_ level: Double, for displayID: CGDirectDisplayID) {
+    /// Returns `false` when the display takes no gamma table.
+    @discardableResult
+    func setLevel(_ level: Double, for displayID: CGDirectDisplayID) -> Bool {
         let original: GammaTable
         if let cached = originals[displayID] {
             original = cached
         } else {
-            guard let table = applier.currentTable(for: displayID) else { return }
+            guard let table = applier.currentTable(for: displayID) else { return false }
             originals[displayID] = table
             original = table
         }
-        applier.apply(level >= 1 ? original : Self.scaled(original, level: level), to: displayID)
+        return applier.apply(level >= 1 ? original : Self.scaled(original, level: level), to: displayID)
     }
 
     func restoreAll() {
@@ -73,8 +75,8 @@ struct CoreGraphicsGammaApplier: GammaApplying {
         return GammaTable(red: Array(red.prefix(n)), green: Array(green.prefix(n)), blue: Array(blue.prefix(n)))
     }
 
-    func apply(_ table: GammaTable, to displayID: CGDirectDisplayID) {
-        _ = CGSetDisplayTransferByTable(displayID, UInt32(table.red.count), table.red, table.green, table.blue)
+    func apply(_ table: GammaTable, to displayID: CGDirectDisplayID) -> Bool {
+        CGSetDisplayTransferByTable(displayID, UInt32(table.red.count), table.red, table.green, table.blue) == .success
     }
 
     func restoreSystemTables() {

@@ -11,7 +11,7 @@ private final class FakeEnvironment: DisplayControlEnvironment {
     var activeID: CGDirectDisplayID?
     var displays: [ExternalDisplay] = []
     var output: AudioOutputInfo?
-    private(set) var gamma: [(level: Double, id: CGDirectDisplayID)] = []
+    private(set) var gamma: [(level: Double, id: CGDirectDisplayID)] = []  // level = visible fraction
     private(set) var persisted: [String: Double] = [:]
     private(set) var huds: [(type: SneakContentType, value: Double)] = []
     private(set) var builtinDeltas: [Float] = []
@@ -21,7 +21,7 @@ private final class FakeEnvironment: DisplayControlEnvironment {
     func activeDisplay() -> CGDirectDisplayID? { activeID }
     func externalDisplays() -> [ExternalDisplay] { displays }
     func defaultAudioOutput() -> AudioOutputInfo? { output }
-    func applyGamma(level: Double, to displayID: CGDirectDisplayID) { gamma.append((level, displayID)) }
+    func applyDimming(factor: Double, to displayID: CGDirectDisplayID) { gamma.append((factor, displayID)) }
     func persistLevel(_ value: Double, key: String) { persisted[key] = value }
     func showHUD(_ type: SneakContentType, value: Double) { huds.append((type, value)) }
     func adjustBuiltinBrightness(delta: Float) { builtinDeltas.append(delta) }
@@ -107,7 +107,7 @@ final class DisplayControlRouterTests: XCTestCase {
 
     func testBrightnessUpLeavingSoftwareZoneRestoresGamma() {
         display.brightness = 0.0625
-        display.softwareLevel = 0.6 // gamma was applied when we entered the zone
+        display.dimFactor = 0.6 // applied when we entered the zone
         router.perform(.brightnessUp, fine: false)
         XCTAssertEqual(display.brightness, 0.125, accuracy: 1e-9)
         XCTAssertEqual(env.gamma.last?.level ?? -1, 1, accuracy: 1e-9)
@@ -137,7 +137,7 @@ final class DisplayControlRouterTests: XCTestCase {
 
         router.perform(.brightnessDown, fine: false)
         XCTAssertEqual(env.gamma.last?.id, 2)
-        XCTAssertEqual(env.gamma.last?.level ?? -1, 0.9375, accuracy: 1e-9)
+        XCTAssertEqual(env.gamma.last?.level ?? -1, 0.95, accuracy: 1e-9)
         XCTAssertEqual(env.persisted["UUID-2.software"] ?? -1, 0.9375, accuracy: 1e-9)
         XCTAssertEqual(env.huds.last?.type, .brightness)
         XCTAssertTrue(brightnessWriter.values.isEmpty)
@@ -158,6 +158,132 @@ final class DisplayControlRouterTests: XCTestCase {
         env.activeID = 3
         router.perform(.brightnessDown, fine: false)
         XCTAssertEqual(env.gamma.last?.id, 3)
+    }
+
+    // MARK: Is the monitor following?
+
+    private func reading(_ current: UInt16, max: UInt16 = 100) -> DDCReading { DDCReading(current: current, max: max) }
+
+    func testVerdicts() {
+        XCTAssertEqual(DDCVerdict.judge(requested: 40, before: 50, after: reading(40)), .confirmed)
+        XCTAssertEqual(DDCVerdict.judge(requested: 40, before: 50, after: reading(50)), .ignored)
+        XCTAssertEqual(DDCVerdict.judge(requested: 40, before: nil, after: reading(40)), .confirmed)
+        XCTAssertEqual(DDCVerdict.judge(requested: 0, before: 50, after: reading(20)), .confirmed, "still on its way")
+    }
+
+    func testSilentMonitorCountsAsIgnoring() {
+        XCTAssertEqual(DDCVerdict.judge(requested: 40, before: 50, after: nil), .ignored)
+        XCTAssertEqual(DDCVerdict.judge(requested: 40, before: nil, after: nil), .ignored)
+    }
+
+    func testAStepTooSmallToTellIsInconclusive() {
+        XCTAssertEqual(DDCVerdict.judge(requested: 53, before: 50, after: reading(50)), .inconclusive)
+    }
+
+    func testRoundedValueCounts() {
+        XCTAssertEqual(DDCVerdict.judge(requested: 44, before: 60, after: reading(40)), .confirmed)
+    }
+
+    /// Reads 50, whatever is written.
+    private func makeStuck() {
+        display.applyInitialReadings(brightness: reading(50), volume: nil)
+    }
+
+    func testIgnoringMonitorIsWrittenTwiceThenDimmedInSoftware() {
+        makeStuck()
+        router.perform(.brightnessDown, fine: false)
+        XCTAssertTrue(display.needsCheck)
+        router.perform(.brightnessDown, fine: false)
+        XCTAssertEqual(display.recordCheck(reading(50)), .tryAgain)
+        XCTAssertEqual(display.recordCheck(reading(50)), .fellBack)
+        XCTAssertFalse(display.usesHardwareBrightness)
+
+        router.enterSoftware(display, showHUD: true)
+        XCTAssertEqual(display.softwareLevel, 0.875, accuracy: 1e-9, "both presses count")
+        XCTAssertEqual(env.gamma.last?.level ?? -1, 0.9, accuracy: 1e-9)
+        XCTAssertEqual(env.huds.last?.value ?? -1, 0.875, accuracy: 1e-9)
+        XCTAssertNotNil(display.fallbackExplanation)
+    }
+
+    func testFallingBackAfterBrightnessUpStaysAtFull() {
+        makeStuck()
+        router.perform(.brightnessUp, fine: false)
+        router.perform(.brightnessUp, fine: false)
+        _ = display.recordCheck(reading(50))
+        _ = display.recordCheck(reading(50))
+        router.enterSoftware(display, showHUD: true)
+        XCTAssertEqual(display.softwareLevel, 1)
+        XCTAssertTrue(env.gamma.isEmpty, "nothing to dim")
+    }
+
+    func testConfirmedMonitorIsNotCheckedAgain() {
+        makeStuck()
+        router.perform(.brightnessDown, fine: false)
+        XCTAssertEqual(display.recordCheck(reading(44)), .done)
+        router.perform(.brightnessDown, fine: false)
+        XCTAssertEqual(display.recordCheck(reading(36)), .done)
+        XCTAssertTrue(display.brightnessConfirmed)
+        router.perform(.brightnessDown, fine: false)
+        XCTAssertFalse(display.needsCheck)
+    }
+
+    func testVolumeStillUsesDDCWhenOnlyBrightnessIsIgnored() {
+        makeStuck()
+        router.perform(.brightnessDown, fine: false)
+        _ = display.recordCheck(nil)
+        _ = display.recordCheck(nil)
+        router.perform(.volumeUp, fine: false)
+        XCTAssertEqual(volumeWriter.values, [46])
+        XCTAssertTrue(env.systemVolume.isEmpty)
+    }
+
+    func testForcedDDCNeverFallsBack() {
+        display.choose(.ddc)
+        router.perform(.brightnessDown, fine: false)
+        XCTAssertFalse(display.needsCheck)
+        for _ in 0..<5 { XCTAssertFalse(display.recordWriteResult(false)) }
+        XCTAssertTrue(display.usesHardwareBrightness)
+    }
+
+    func testChoosingSoftwareKeepsThePictureAndTheMonitorAlone() {
+        makeStuck()
+        display.choose(.software)
+        router.enterSoftware(display, showHUD: false)
+        XCTAssertEqual(display.level, 1)
+        XCTAssertTrue(brightnessWriter.values.isEmpty)
+        XCTAssertTrue(env.gamma.isEmpty)
+        router.perform(.brightnessDown, fine: false)
+        XCTAssertEqual(env.gamma.last?.level ?? -1, 0.95, accuracy: 1e-9)
+        XCTAssertNil(display.fallbackExplanation, "the user chose this")
+    }
+
+    func testReturningToHardwareKeepsTheVisibleBrightness() {
+        makeStuck()
+        display.choose(.software)
+        router.setBrightness(0.375, on: display) // shows half
+        display.choose(.auto)
+        router.leaveSoftware(display)
+        XCTAssertEqual(brightnessWriter.values, [25], "half of the monitor's 50")
+        XCTAssertEqual(env.gamma.last?.level, 1)
+        XCTAssertEqual(display.level, 0.34375, accuracy: 1e-9)
+    }
+
+    func testReturningToHardwareUndimmedWritesNothing() {
+        for _ in 0..<ExternalDisplay.failureThreshold { display.recordWriteResult(false) }
+        router.enterSoftware(display, showHUD: false)
+        display.recordRecovery(reading(80))
+        router.leaveSoftware(display)
+        XCTAssertTrue(display.usesHardwareBrightness)
+        XCTAssertTrue(brightnessWriter.values.isEmpty)
+        XCTAssertEqual(display.level, BrightnessScale.position(hardware: 0.8), accuracy: 1e-9)
+    }
+
+    func testEverySoftwareStepIsVisible() {
+        display.choose(.software)
+        let shown = stride(from: 1.0, through: 0, by: -DisplayControlRouter.step).map(BrightnessScale.software(atLevel:))
+        XCTAssertEqual(shown.first, 1)
+        XCTAssertEqual(shown.last ?? -1, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(Set(shown).count, 17)
     }
 
     // MARK: Volume
