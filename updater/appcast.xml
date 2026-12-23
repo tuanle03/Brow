@@ -6,19 +6,19 @@
         <description>Automatic updates for Brow — a personal GPL v3 fork of boring.notch.</description>
         <language>en</language>
         <item>
-            <title>Brow 2.9.1</title>
-            <pubDate>Wed, 23 Dec 2026 08:52:23 +0000</pubDate>
-            <link>https://github.com/tuanle03/Brow/releases/tag/v2.9.1</link>
-            <sparkle:version>2612230848</sparkle:version>
-            <sparkle:shortVersionString>2.9.1</sparkle:shortVersionString>
+            <title>Brow 2.9.2</title>
+            <pubDate>Wed, 23 Dec 2026 10:10:20 +0000</pubDate>
+            <link>https://github.com/tuanle03/Brow/releases/tag/v2.9.2</link>
+            <sparkle:version>2612231005</sparkle:version>
+            <sparkle:shortVersionString>2.9.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[
-                <p>Automated release. See the <a href="https://github.com/tuanle03/Brow/releases/tag/v2.9.1">GitHub release notes</a> for details.</p>
+                <p>Automated release. See the <a href="https://github.com/tuanle03/Brow/releases/tag/v2.9.2">GitHub release notes</a> for details.</p>
             ]]></description>
             <enclosure
-                url="https://github.com/tuanle03/Brow/releases/download/v2.9.1/Brow-2.9.1.dmg"
-                sparkle:edSignature="gsChbzDRkgrxRHVEcbAkPWRidfV21IMz9q3xJXixHzgQf5Z2JPc1YCq/1gcAPfPwQsf9WQVHu5XtR1tajwhiCA=="
-                length="12282557"
+                url="https://github.com/tuanle03/Brow/releases/download/v2.9.2/Brow-2.9.2.dmg"
+                sparkle:edSignature="tyYl6Dit3yoyiCwjieSrZuJ8yfhqzIfX3R9qaMCMRT/ygpERW6xtcwrTMS9qeyp7WTRUXZpAoQbYt3+SYPowBw=="
+                length="12312135"
                 type="application/octet-stream"
             />
         </item>
