@@ -173,6 +173,12 @@ class BrowViewCoordinator: ObservableObject {
                 UserDefaults.standard.set(data, forKey: Self.enabledScreensKey)
             }
         }
+        // Everything below talks to the live system: it asks for Accessibility,
+        // installs the key tap and switches `hudReplacement` off when refused.
+        // The test host shares its bundle ID, and so its permission and its
+        // settings, with the installed Brow and must not touch either.
+        guard !AppRuntime.isRunningTests else { return }
+
         // Observe changes to accessibility authorization and react accordingly
         accessibilityObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name.accessibilityAuthorizationChanged,

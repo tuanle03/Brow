@@ -84,5 +84,5 @@ client tty and `TerminalJumpService` focuses that tty through AppleScript.
 
 ### Task 5: Prove it end to end
 
-- [ ] Drive the built hook binary inside a private tmux server and check the posted JSON.
-- [ ] Drive `TerminalJumpService` against that private server: detached, attached, pane closed.
+- [x] Drive the built hook binary inside a private tmux server and check the posted JSON.
+- [x] Drive `TerminalJumpService` against that private server: detached, attached, pane closed.

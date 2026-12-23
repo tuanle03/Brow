@@ -73,25 +73,26 @@ enum TerminalJumpService {
     private static func focusTab(tty: String) async throws -> Bool {
         if isRunning(iTerm), try await focusITerm(where: "tty of s is \"\(tty)\"") { return true }
         guard isRunning(terminal) else { return false }
-        return try await script(for: terminal, """
+        let found = try await script(for: terminal, """
             repeat with w in windows
                 repeat with t in tabs of w
                     if tty of t is "\(tty)" then
                         if miniaturized of w then set miniaturized of w to false
                         set selected of t to true
                         set index of w to 1
-                        activate
                         return true
                     end if
                 end repeat
             end repeat
             return false
             """)
+        if found { try await bringForward(bundleID: terminal) }
+        return found
     }
 
     private static func focusITerm(where condition: String) async throws -> Bool {
         guard isRunning(iTerm) else { return false }
-        return try await script(for: iTerm, """
+        let found = try await script(for: iTerm, """
             repeat with w in windows
                 repeat with t in tabs of w
                     repeat with s in sessions of t
@@ -100,7 +101,6 @@ enum TerminalJumpService {
                             select w
                             tell t to select
                             tell s to select
-                            activate
                             return true
                         end if
                     end repeat
@@ -108,12 +108,13 @@ enum TerminalJumpService {
             end repeat
             return false
             """)
+        if found { try await bringForward(bundleID: iTerm) }
+        return found
     }
 
     private static func openTab(running command: String) async throws {
         if NSWorkspace.shared.urlForApplication(withBundleIdentifier: iTerm) != nil {
             _ = try await script(for: iTerm, """
-                activate
                 if (count of windows) is 0 then
                     create window with default profile command "\(command)"
                 else
@@ -121,16 +122,21 @@ enum TerminalJumpService {
                 end if
                 return true
                 """)
+            try await bringForward(bundleID: iTerm)
         } else {
             _ = try await script(for: terminal, """
-                activate
                 do script "\(command)"
                 return true
                 """)
+            try await bringForward(bundleID: terminal)
         }
     }
 
     /// Runs `body` against the app and returns its boolean result.
+    ///
+    /// `body` selects the tab but does not say `activate`: AppleScript would then
+    /// wait on Brow's own event queue until the switch happened. `bringForward`
+    /// does the same without waiting.
     private static func script(for bundleID: String, _ body: String) async throws -> Bool {
         do {
             return try await AppleScriptHelper.execute("""
