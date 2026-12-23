@@ -1,72 +1,191 @@
 import AppKit
 import Foundation
 
-/// Brings the terminal an AI session was launched from back to the
-/// foreground when the user clicks a row in the panel. Best-effort by
-/// design — different terminals expose wildly different scripting
-/// surfaces, and we don't bookkeep per-window/tab session ids yet, so
-/// "activate the app" is the strongest universal action.
+/// Brings the exact tab or tmux pane an AI session runs in to the front.
 ///
-/// Per-terminal nuance:
-/// - **iTerm2** has a full AppleScript dictionary (sessions, windows,
-///   tabs) but Claude Code doesn't carry an iTerm session id, so we'd
-///   still be picking the frontmost window guess. Stick with plain
-///   activation for v1.
-/// - **Terminal.app** is similar.
-/// - **Warp** has no scripting dictionary; only `warp://` URL scheme is
-///   *new* tab, which is the opposite of "jump". Plain activation again.
-/// - **Ghostty** has neither AppleScript nor a URL scheme — activation
-///   is literally all we can do.
-///
-/// When the captured hint doesn't match a running app (terminal was
-/// closed, Brow restarted after capture is lost) the call is a no-op.
-/// Future PR can surface a small toast in that case.
+/// iTerm2 and Terminal are scriptable, so their tabs are found by id or tty.
+/// Other terminals offer no such lookup; for those the app itself is brought
+/// forward. Values in `JumpTarget` are shape-checked when it is built, which is
+/// what makes interpolating them into scripts below safe.
 @MainActor
 enum TerminalJumpService {
+    private static let iTerm = "com.googlecode.iterm2"
+    private static let terminal = "com.apple.Terminal"
 
-    /// Try to activate the terminal that owns `session`. Plays a chiptune
-    /// confirmation on success and a failure tone + transient toast when
-    /// the captured terminal isn't running. Returns the outcome so
-    /// callers (UI tests, future automation) can branch on it. Keyed off
-    /// `AgentSession.jumpTarget.terminalApp` (already the terminal's bundle
-    /// id, per that field's own doc comment).
+    private struct Failure: Error { let message: String }
+
+    /// Returns whether the session is now in front. On failure the reason is
+    /// shown in the panel.
     @discardableResult
-    static func jump(to session: AgentSession) -> Bool {
-        guard let hint = session.jumpTarget?.terminalApp, !hint.isEmpty else {
-            ClaudeCodeStore.shared.surfaceLocalNotice("No terminal recorded for this session")
+    static func jump(to session: AgentSession) async -> Bool {
+        do {
+            guard let target = session.jumpTarget else {
+                throw Failure(message: String(localized: "Brow doesn't know where this session runs yet. Send it a prompt, then try again."))
+            }
+            try await open(target)
+            AISoundEffects.play(.jump)
+            return true
+        } catch {
+            let message = (error as? Failure)?.message ?? error.localizedDescription
+            AIAppModel.shared.showNotice(message)
             AISoundEffects.play(.jumpFailed)
-            return false
-        }
-        guard let app = findApp(matching: hint) else {
-            ClaudeCodeStore.shared.surfaceLocalNotice("\(hint) isn't running")
-            AISoundEffects.play(.jumpFailed)
-            return false
-        }
-        activate(app)
-        AISoundEffects.play(.jump)
-        return true
-    }
-
-    // MARK: - Internals
-
-    /// Matches the captured hint against the localized name or bundle id
-    /// of every running app. We compare both so a future PR that switches
-    /// `SessionState.terminalAppHint` to store the bundle id (more stable
-    /// across locales) won't need to be re-wired here.
-    private static func findApp(matching hint: String) -> NSRunningApplication? {
-        let running = NSWorkspace.shared.runningApplications
-        return running.first { app in
-            if let name = app.localizedName, name == hint { return true }
-            if let bundle = app.bundleIdentifier, bundle == hint { return true }
             return false
         }
     }
 
-    private static func activate(_ app: NSRunningApplication) {
-        if #available(macOS 14.0, *) {
-            app.activate()
+    // MARK: - Routing
+
+    private static func open(_ target: JumpTarget) async throws {
+        if let pane = target.tmuxTarget, let socket = target.tmuxSocketPath {
+            try await openTmux(pane: pane, socket: socket, hint: target.terminalApp)
+        } else if target.terminalApp == iTerm, let id = target.terminalSessionID {
+            guard try await focusITerm(where: "id of s is \"\(id)\"") else { throw tabClosed }
+        } else if let tty = target.terminalTTY, try await focusTab(tty: tty) {
+            return
         } else {
-            app.activate(options: [.activateAllWindows])
+            try await bringForward(bundleID: target.terminalApp)
         }
+    }
+
+    private static func openTmux(pane: String, socket: String, hint: String) async throws {
+        guard let tmux = TmuxLocator(socket: socket) else {
+            throw Failure(message: String(localized: "tmux isn't available, so Brow can't reach this session."))
+        }
+        switch await Task.detached(operation: { tmux.reveal(pane: pane) }).value {
+        case .missing:
+            throw Failure(message: String(localized: "This session's tmux pane is closed."))
+        case .detached:
+            try await openTab(running: tmux.attachCommand(pane: pane))
+        case let .attached(tty, pid):
+            if try await focusTab(tty: tty) { return }
+            try await bringForward(bundleID: owningApp(of: pid)?.bundleIdentifier ?? hint)
+        }
+    }
+
+    private static var tabClosed: Failure {
+        Failure(message: String(localized: "This session's terminal tab is closed."))
+    }
+
+    // MARK: - Scriptable terminals
+
+    /// Looks for the tty in whichever scriptable terminals are running. Never
+    /// launches one just to ask.
+    private static func focusTab(tty: String) async throws -> Bool {
+        if isRunning(iTerm), try await focusITerm(where: "tty of s is \"\(tty)\"") { return true }
+        guard isRunning(terminal) else { return false }
+        return try await script(for: terminal, """
+            repeat with w in windows
+                repeat with t in tabs of w
+                    if tty of t is "\(tty)" then
+                        if miniaturized of w then set miniaturized of w to false
+                        set selected of t to true
+                        set index of w to 1
+                        activate
+                        return true
+                    end if
+                end repeat
+            end repeat
+            return false
+            """)
+    }
+
+    private static func focusITerm(where condition: String) async throws -> Bool {
+        guard isRunning(iTerm) else { return false }
+        return try await script(for: iTerm, """
+            repeat with w in windows
+                repeat with t in tabs of w
+                    repeat with s in sessions of t
+                        if \(condition) then
+                            if miniaturized of w then set miniaturized of w to false
+                            select w
+                            tell t to select
+                            tell s to select
+                            activate
+                            return true
+                        end if
+                    end repeat
+                end repeat
+            end repeat
+            return false
+            """)
+    }
+
+    private static func openTab(running command: String) async throws {
+        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: iTerm) != nil {
+            _ = try await script(for: iTerm, """
+                activate
+                if (count of windows) is 0 then
+                    create window with default profile command "\(command)"
+                else
+                    tell current window to create tab with default profile command "\(command)"
+                end if
+                return true
+                """)
+        } else {
+            _ = try await script(for: terminal, """
+                activate
+                do script "\(command)"
+                return true
+                """)
+        }
+    }
+
+    /// Runs `body` against the app and returns its boolean result.
+    private static func script(for bundleID: String, _ body: String) async throws -> Bool {
+        do {
+            return try await AppleScriptHelper.execute("""
+                with timeout of 10 seconds
+                tell application id "\(bundleID)"
+                \(body)
+                end tell
+                end timeout
+                """)?.booleanValue ?? false
+        } catch let error as NSError {
+            // errAEEventNotPermitted: the user declined the Automation prompt.
+            if error.userInfo[NSAppleScript.errorNumber] as? Int == -1743 {
+                let name = displayName(bundleID)
+                throw Failure(message: String(localized: "Allow Brow to control \(name) in System Settings → Privacy & Security → Automation."))
+            }
+            throw Failure(message: error.userInfo[NSAppleScript.errorMessage] as? String ?? error.localizedDescription)
+        }
+    }
+
+    // MARK: - Any other app
+
+    private static func bringForward(bundleID: String) async throws {
+        guard !bundleID.isEmpty else {
+            throw Failure(message: String(localized: "Brow can't tell which terminal this session runs in."))
+        }
+        guard isRunning(bundleID), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            throw Failure(message: String(localized: "\(displayName(bundleID)) isn't running."))
+        }
+        // Not `NSRunningApplication.activate()`: since macOS 14 that is only a
+        // request, and Brow is never the active app it would have to come from.
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    private static func isRunning(_ bundleID: String) -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+
+    private static func displayName(_ bundleID: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+        return url.deletingPathExtension().lastPathComponent
+    }
+
+    /// The nearest ancestor of `pid` that is a regular app: the terminal whose
+    /// window a tmux client was started in.
+    private static func owningApp(of pid: pid_t) -> NSRunningApplication? {
+        var pid = pid
+        for _ in 0..<12 where pid > 1 {
+            if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular { return app }
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+            pid = pid_t(info.pbi_ppid)
+        }
+        return nil
     }
 }

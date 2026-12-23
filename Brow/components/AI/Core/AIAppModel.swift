@@ -60,6 +60,22 @@ final class AIAppModel {
         state.answerQuestion(sessionID: sessionID, answers: answers, at: Date())
     }
 
+    // MARK: - Notice
+
+    /// A short message shown at the top of the AI panel, such as why a session
+    /// could not be opened.
+    private(set) var notice: String?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
+    func showNotice(_ message: String, for duration: Duration = .seconds(6)) {
+        notice = message
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            if !Task.isCancelled { self?.notice = nil }
+        }
+    }
+
     // MARK: - Task 2.9: completion-card driver
 
     /// Session id → the `updatedAt` at which its completion card was last

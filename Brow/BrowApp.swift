@@ -12,6 +12,13 @@ import KeyboardShortcuts
 import Sparkle
 import SwiftUI
 
+/// `BrowTests` is hosted by the app itself. Booting everything there would put
+/// a second notch on screen and a second listener on the hook port, next to the
+/// developer's own running Brow.
+enum AppRuntime {
+    static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+}
+
 @main
 struct DynamicNotchApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -22,14 +29,17 @@ struct DynamicNotchApp: App {
 
     init() {
         updaterController = SPUStandardUpdaterController(
-            startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+            startingUpdater: !AppRuntime.isRunningTests, updaterDelegate: nil, userDriverDelegate: nil)
 
         // Initialize the settings window controller with the updater controller
         SettingsWindowController.shared.setUpdaterController(updaterController)
 
         // Boot the Claude Code bridge so PreToolUse / Notification hook posts
         // start arriving immediately. UI-level surfacing comes in later PRs.
-        ClaudeCodeBridge.shared.start()
+        if !AppRuntime.isRunningTests {
+            ClaudeCodeBridge.shared.start()
+            ManagedHookBinary.refreshIfInstalled()
+        }
     }
 
     var body: some Scene {
@@ -280,6 +290,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !AppRuntime.isRunningTests else { return }
 
         NotificationCenter.default.addObserver(
             self,

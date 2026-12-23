@@ -144,4 +144,36 @@ final class SessionListDerivationTests: XCTestCase {
         XCTAssertTrue(session.isStaleCompleted(now: ts(10_000 + 300), threshold: 300))
         XCTAssertFalse(session.isStaleCompleted(now: ts(10_000 + 299), threshold: 300))
     }
+
+    // MARK: - Row text
+
+    private func session(opening: String?, latest: String?, phase: SessionPhase, summary: String) -> AgentSession {
+        AgentSession(
+            id: "s", title: "shop", tool: .claudeCode, phase: phase, summary: summary,
+            claudeMetadata: ClaudeSessionMetadata(initialUserPrompt: opening, lastUserPrompt: latest)
+        )
+    }
+
+    func testRowWithoutAPromptShowsTheProject() {
+        let row = session(opening: nil, latest: nil, phase: .running, summary: "Session started.")
+        XCTAssertEqual(row.rowTitle, "shop")
+        XCTAssertEqual(row.rowSubtitle, "Session started.")
+    }
+
+    func testRowTitleIsTheOpeningPromptOnOneLine() {
+        let running = session(opening: "Fix\n  rounding", latest: "Fix\n  rounding", phase: .running, summary: "You: Fix")
+        XCTAssertEqual(running.rowTitle, "Fix rounding")
+        XCTAssertEqual(running.rowSubtitle, "shop", "the only prompt is already the title")
+
+        let done = session(opening: "Fix rounding", latest: "Fix rounding", phase: .completed, summary: "All green.")
+        XCTAssertEqual(done.rowSubtitle, "shop · All green.")
+    }
+
+    func testRowSubtitleShowsTheLatestPromptUnlessAttentionIsNeeded() {
+        let later = session(opening: "Fix rounding", latest: "Add tests", phase: .running, summary: "You: Add tests")
+        XCTAssertEqual(later.rowSubtitle, "shop · You: Add tests")
+
+        let asking = session(opening: "Fix rounding", latest: "Add tests", phase: .waitingForApproval, summary: "npm test")
+        XCTAssertEqual(asking.rowSubtitle, "shop · npm test")
+    }
 }

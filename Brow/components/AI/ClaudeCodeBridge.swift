@@ -244,7 +244,15 @@ struct AgentBridgeEnvelope {
     let payloadJSON: [String: Any]
     let context: HookRuntimeContextDTO?
 
-    struct HookRuntimeContextDTO: Decodable { var terminalApp: String?; var tty: String?; var terminalSessionID: String?; var cwd: String? }
+    struct HookRuntimeContextDTO: Decodable {
+        var terminalApp: String?
+        var bundleID: String?
+        var tty: String?
+        var terminalSessionID: String?
+        var tmuxSocket: String?
+        var tmuxPane: String?
+        var cwd: String?
+    }
 
     static func decode(_ data: Data) throws -> AgentBridgeEnvelope {
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

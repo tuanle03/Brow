@@ -59,12 +59,12 @@ client tty and `TerminalJumpService` focuses that tty through AppleScript.
 
 ### Task 3: Resolve and focus
 
-**Files:** Create `Services/TmuxLocator.swift`, `Core/ProcessTree.swift`; rewrite
+**Files:** Create `Services/TmuxLocator.swift`; rewrite
 `Services/TerminalJumpService.swift`. Test `BrowTests/TmuxLocatorTests.swift`.
 
 **Interfaces — produces:**
-- `TmuxLocator.locate(pane:) -> Location`, `Location = .attached(session, window, clientTTY, clientPID) | .detached | .missing`.
-- `TmuxLocator.select(pane:window:)`, `TmuxLocator.attachCommand(pane:) -> String`.
+- `TmuxLocator.reveal(pane:) -> Location`, `Location = .attached(clientTTY, clientPID) | .detached | .missing`.
+- `TmuxLocator.attachCommand(pane:) -> String`.
 - `TerminalJumpService.jump(to: AgentSession) async -> Bool`.
 
 - [ ] Tests with a fake runner: attached, detached, missing, most recent client wins, linked pane

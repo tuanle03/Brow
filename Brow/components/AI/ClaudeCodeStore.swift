@@ -389,15 +389,6 @@ final class ClaudeCodeStore: ObservableObject {
         transientNotification = nil
     }
 
-    /// Public side-door for non-hook callers (currently `TerminalJumpService`)
-    /// to drop a transient toast on the panel — e.g. "iTerm2 not running"
-    /// when a jump fails. Reuses the existing 5s auto-dismiss machinery.
-    func surfaceLocalNotice(_ message: String, sessionID: String? = nil) {
-        surfaceToast(.notification(message),
-                     sessionID: sessionID,
-                     projectDirectory: nil)
-    }
-
     private func touchSession(id: String?,
                               projectDirectory: String?,
                               terminalAppHint: String? = nil) {

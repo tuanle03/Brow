@@ -455,7 +455,12 @@ struct ContentView: View {
                         IslandSurfaceView(
                             surface: currentIslandSurface,
                             model: AIAppModel.shared,
-                            onJump: { session in TerminalJumpService.jump(to: session) },
+                            onJump: { session in
+                                Task {
+                                    // On failure stay open: the panel shows why.
+                                    if await TerminalJumpService.jump(to: session) { vm.close() }
+                                }
+                            },
                             maxContentHeight: openSurfaceMaxHeight
                         )
                         // Auto-dismiss the completion card ~5s after it

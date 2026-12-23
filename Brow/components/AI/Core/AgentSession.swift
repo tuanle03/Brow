@@ -45,6 +45,21 @@ struct ClaudeSessionMetadata: Codable, Sendable, Equatable {
         self.currentToolInputPreview = currentToolInputPreview
         self.model = model
     }
+
+    /// Folds a partial update onto what is already known: a `nil` field means
+    /// "not mentioned", and the opening prompt never changes once recorded.
+    func merged(onto old: ClaudeSessionMetadata?) -> ClaudeSessionMetadata {
+        guard let old else { return self }
+        return ClaudeSessionMetadata(
+            transcriptPath: transcriptPath ?? old.transcriptPath,
+            initialUserPrompt: old.initialUserPrompt ?? initialUserPrompt,
+            lastUserPrompt: lastUserPrompt ?? old.lastUserPrompt,
+            lastAssistantMessage: lastAssistantMessage ?? old.lastAssistantMessage,
+            currentTool: currentTool ?? old.currentTool,
+            currentToolInputPreview: currentToolInputPreview ?? old.currentToolInputPreview,
+            model: model ?? old.model
+        )
+    }
 }
 
 /// Codex-specific session metadata. Ported field-for-field from the
