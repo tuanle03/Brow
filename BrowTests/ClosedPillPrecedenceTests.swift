@@ -1,10 +1,9 @@
 import XCTest
 @testable import Brow
 
-/// TDD test for Task 2.4's closed-pill precedence resolver
-/// (`AIAppModel.closedPillContent`). AI attention always wins, even over a
-/// currently-playing song — every tie in the aiAttention > aiRunning >
-/// music > mascot > empty ladder gets its own case here.
+/// The closed pill's resolver (`AIAppModel.closedPillContent`): a session that
+/// needs the user takes the whole pill, music and running sessions share it,
+/// the mascot only fills an otherwise empty one.
 @MainActor
 final class ClosedPillPrecedenceTests: XCTestCase {
     private func ts(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
@@ -19,21 +18,66 @@ final class ClosedPillPrecedenceTests: XCTestCase {
 
         XCTAssertEqual(
             m.closedPillContent(musicPlaying: true, mascotEnabled: true),
-            .aiAttention(sessionID: "s1")
+            .attention(sessionID: "s1")
         )
     }
 
-    func testRunningBeatsMusic() {
+    func testRunningSessionsAndMusicShareThePill() {
         let m = AIAppModel()
         upsert(m, AgentSession(id: "s1", tool: .claudeCode, phase: .running, updatedAt: ts(1), isProcessAlive: true))
+        upsert(m, AgentSession(id: "s2", tool: .claudeCode, phase: .running, updatedAt: ts(2), isProcessAlive: true))
+        upsert(m, AgentSession(id: "s3", tool: .claudeCode, phase: .idle, updatedAt: ts(3), isProcessAlive: true))
 
-        XCTAssertEqual(m.closedPillContent(musicPlaying: true, mascotEnabled: true), .aiRunning)
+        XCTAssertEqual(m.closedPillContent(musicPlaying: true, mascotEnabled: true), .lanes(music: true, runningSessions: 2))
+        XCTAssertEqual(m.closedPillContent(musicPlaying: false, mascotEnabled: true), .lanes(music: false, runningSessions: 2))
+        XCTAssertEqual(m.runningSessions.map(\.id), ["s2", "s1"])
+    }
+
+    func testIdleSessionLeavesThePillAlone() {
+        let m = AIAppModel()
+        upsert(m, AgentSession(id: "s1", tool: .claudeCode, phase: .idle, updatedAt: ts(1), isProcessAlive: true))
+
+        XCTAssertEqual(m.closedPillContent(musicPlaying: false, mascotEnabled: false), .empty)
+    }
+
+    // MARK: - Request text
+
+    private func request(_ tool: String?, _ input: [String: AnyJSON] = [:]) -> String {
+        AgentSession(
+            id: "s", tool: .claudeCode, phase: .waitingForApproval,
+            permissionRequest: PermissionRequest(id: "p", title: "", summary: "", affectedPath: "", toolName: tool, toolInput: input)
+        ).attentionText
+    }
+
+    func testAttentionTextNamesTheAction() {
+        XCTAssertEqual(request("Bash", ["command": .string("git push")]), "wants to run git push")
+        XCTAssertEqual(request("Edit", ["file_path": .string("/a/b/auth.rb")]), "wants to edit auth.rb")
+        XCTAssertEqual(request("Write", ["file_path": .string("/a/b/new.md")]), "wants to write new.md")
+        XCTAssertEqual(request("ExitPlanMode"), "has a plan to review")
+        XCTAssertEqual(request("mcp__db__query"), "wants to use mcp__db__query")
+        XCTAssertEqual(request("Bash"), "wants to run a command")
+        XCTAssertEqual(request(nil), "needs approval")
+    }
+
+    func testAttentionTextIsOneLine() {
+        let text = request("Bash", ["command": .string("cat <<EOF\n  hello\nEOF\n" + String(repeating: "x", count: 5_000))])
+        XCTAssertTrue(text.hasPrefix("wants to run cat <<EOF hello EOF x"))
+        XCTAssertFalse(text.contains("\n"))
+        XCTAssertLessThan(text.count, 250)
+    }
+
+    func testAttentionTextForAQuestion() {
+        let session = AgentSession(
+            id: "s", tool: .claudeCode, phase: .waitingForAnswer,
+            questionPrompt: QuestionPrompt(title: "Which database?", questions: [])
+        )
+        XCTAssertEqual(session.attentionText, "asks: Which database?")
     }
 
     func testMusicBeatsMascot() {
         let m = AIAppModel()
 
-        XCTAssertEqual(m.closedPillContent(musicPlaying: true, mascotEnabled: true), .music)
+        XCTAssertEqual(m.closedPillContent(musicPlaying: true, mascotEnabled: true), .lanes(music: true, runningSessions: 0))
     }
 
     func testMascotWhenOnlyMascotEnabled() {
@@ -50,7 +94,7 @@ final class ClosedPillPrecedenceTests: XCTestCase {
 
     /// Default `isProcessAlive: false`, not hook-managed, not demo — so
     /// `AgentSession.isVisibleInIsland` is false despite `phase == .running`,
-    /// and the resolver must not surface it as `.aiRunning`.
+    /// and the resolver must not count it as running.
     func testNonVisibleRunningSessionDoesNotTriggerRunning() {
         let m = AIAppModel()
         upsert(m, AgentSession(id: "s1", tool: .claudeCode, phase: .running, updatedAt: ts(1)))
@@ -67,7 +111,7 @@ final class ClosedPillPrecedenceTests: XCTestCase {
 
         XCTAssertEqual(
             m.closedPillContent(musicPlaying: false, mascotEnabled: false),
-            .aiAttention(sessionID: "new")
+            .attention(sessionID: "new")
         )
     }
 }

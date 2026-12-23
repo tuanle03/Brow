@@ -20,6 +20,7 @@ enum V6Palette {
 /// Per-phase accent colors for the v8 island — the tint that communicates a
 /// session's state at a glance (running blue, needs-approval red, etc.).
 enum IslandStatus {
+    static let idle = Color(hex: "8D8980")
     static let running = Color(hex: "6EA7FF")
     static let waitingForApproval = Color(hex: "F4A4A4")
     static let waitingForAnswer = Color(hex: "FFD58A")
@@ -28,6 +29,7 @@ enum IslandStatus {
 
     static func tint(for phase: SessionPhase) -> Color {
         switch phase {
+        case .idle: idle
         case .running: running
         case .waitingForApproval: waitingForApproval
         case .waitingForAnswer: waitingForAnswer

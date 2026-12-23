@@ -99,6 +99,28 @@ extension AgentSession {
     /// Pure — both `now` and `threshold` are caller-supplied. Ported from
     /// the reference's `isStaleCompletedForIsland(at:threshold:)`.
     func isStaleCompleted(now: Date, threshold: TimeInterval = AgentSession.staleCompletedThreshold) -> Bool {
-        phase == .completed && now.timeIntervalSince(updatedAt) >= threshold
+        (phase == .completed || phase == .idle) && now.timeIntervalSince(updatedAt) >= threshold
+    }
+
+    /// What this session asks the user for, as the rest of a sentence that
+    /// starts with the project name: "shop" + "wants to run git push".
+    var attentionText: String {
+        if phase == .waitingForAnswer {
+            return questionPrompt.map { "asks: \(Self.oneLine($0.title))" } ?? "has a question"
+        }
+        guard let request = permissionRequest, let tool = request.toolName else { return "needs approval" }
+        func input(_ key: String) -> String? {
+            request.toolInput?[key].map { Self.oneLine($0.asDisplayString) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        let file = input("file_path").map { ($0 as NSString).lastPathComponent }
+        switch tool {
+        case "Bash": return "wants to run \(input("command") ?? "a command")"
+        case "Edit", "MultiEdit": return "wants to edit \(file ?? "a file")"
+        case "Write": return "wants to write \(file ?? "a file")"
+        case "Read": return "wants to read \(file ?? "a file")"
+        case "WebFetch": return "wants to open \(input("url") ?? "a page")"
+        case "ExitPlanMode": return "has a plan to review"
+        default: return "wants to use \(tool)"
+        }
     }
 }

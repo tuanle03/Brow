@@ -154,6 +154,15 @@ final class SessionListDerivationTests: XCTestCase {
         )
     }
 
+    func testIdleSessionIsListedAsIdleWithoutACompletionCard() {
+        let m = AIAppModel()
+        let now = ts(10_000)
+        m.state.sessionsByID["s"] = AgentSession(id: "s", tool: .claudeCode, phase: .idle, updatedAt: now, isProcessAlive: true)
+
+        XCTAssertEqual(m.islandSessionSections(group: .state, sort: .attention, now: now).map(\.title), ["Idle"])
+        XCTAssertNil(m.completionCardSession(now: now))
+    }
+
     func testRowWithoutAPromptShowsTheProject() {
         let row = session(opening: nil, latest: nil, phase: .running, summary: "Session started.")
         XCTAssertEqual(row.rowTitle, "shop")

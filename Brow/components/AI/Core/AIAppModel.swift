@@ -1,14 +1,14 @@
 import Foundation
 import Observation
 
-/// Task 2.4: what the single closed-pill slot shows when AI, Music, and
-/// Mascot all want it. `sessionID` (not the whole `AgentSession`) keeps
-/// this `Equatable` trivially — callers look the session back up in
+/// What the closed pill shows. `sessionID` (not the whole `AgentSession`)
+/// keeps this `Equatable` trivially — callers look the session back up in
 /// `AIAppModel.state.sessionsByID` to render it.
-enum ClosedPillContent: Equatable {
-    case aiAttention(sessionID: String)
-    case aiRunning
-    case music
+enum ClosedPillContent: Hashable {
+    /// A session needs the user. The only content that takes the whole pill.
+    case attention(sessionID: String)
+    /// Music on the left, AI on the right. At least one of them is there.
+    case lanes(music: Bool, runningSessions: Int)
     case mascot
     case empty
 }
@@ -119,6 +119,13 @@ final class AIAppModel {
         return .idle
     }
 
+    /// Visible sessions with a turn in progress, most recently updated first.
+    var runningSessions: [AgentSession] {
+        state.sessionsByID.values
+            .filter { $0.isVisibleInIsland && $0.phase == .running }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
     /// Pure precedence resolver for the closed pill (Task 2.4). Takes
     /// music/mascot availability as parameters instead of reading
     /// `MusicManager`/`Defaults` directly, so this stays unit-testable
@@ -126,26 +133,25 @@ final class AIAppModel {
     ///
     /// Precedence, highest first:
     /// 1. Any visible session (`isVisibleInIsland`) whose phase
-    ///    `requiresAttention` → `.aiAttention`. Always wins, even over a
+    ///    `requiresAttention` → `.attention`. Always wins, even over a
     ///    currently-playing song — a permission/question prompt must never
     ///    hide behind the music visualizer. Tiebreak when more than one
     ///    session needs attention: the most recently updated one
     ///    (`updatedAt` desc) — the thing that just fired.
-    /// 2. Else, any visible session actively `.running` (mirrors
-    ///    `islandClosedMode == .running`) → `.aiRunning`.
-    /// 3. Else, `musicPlaying` → `.music`.
-    /// 4. Else, `mascotEnabled` → `.mascot`.
-    /// 5. Else → `.empty`.
+    /// 2. Else, `musicPlaying` or any visible session actively `.running`
+    ///    → `.lanes`: they share the pill, neither hides the other.
+    /// 3. Else, `mascotEnabled` → `.mascot`.
+    /// 4. Else → `.empty`.
     func closedPillContent(musicPlaying: Bool, mascotEnabled: Bool) -> ClosedPillContent {
         let visible = state.sessionsByID.values.filter(\.isVisibleInIsland)
 
         if let mostRecent = visible
             .filter(\.phase.requiresAttention)
             .max(by: { $0.updatedAt < $1.updatedAt }) {
-            return .aiAttention(sessionID: mostRecent.id)
+            return .attention(sessionID: mostRecent.id)
         }
-        if islandClosedMode == .running { return .aiRunning }
-        if musicPlaying { return .music }
+        let running = runningSessions.count
+        if musicPlaying || running > 0 { return .lanes(music: musicPlaying, runningSessions: running) }
         if mascotEnabled { return .mascot }
         return .empty
     }
@@ -210,6 +216,8 @@ final class AIAppModel {
             score += 1_200
         case .completed:
             score += 600
+        case .idle:
+            score += 300
         }
 
         if session.isStaleCompleted(now: now, threshold: Self.completedStaleThreshold) {
@@ -304,8 +312,8 @@ final class AIAppModel {
                     && !session.isStaleCompleted(now: now, threshold: Self.completedStaleThreshold)
             }),
             ("idle", "Idle", { session in
-                session.phase == .completed
-                    && session.isStaleCompleted(now: now, threshold: Self.completedStaleThreshold)
+                session.phase == .idle
+                    || session.isStaleCompleted(now: now, threshold: Self.completedStaleThreshold)
             }),
         ]
 

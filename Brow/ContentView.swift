@@ -74,13 +74,14 @@ struct ContentView: View {
                 : cornerRadiusInsets.closed.top
     }
 
-    private var currentNotchShape: NotchShape {
-        NotchShape(
-            topCornerRadius: topCornerRadius,
-            bottomCornerRadius: ((vm.notchState == .open) && Defaults[.cornerRadiusScaling])
-                ? cornerRadiusInsets.opened.bottom
-                : cornerRadiusInsets.closed.bottom
-        )
+    private var bottomCornerRadius: CGFloat {
+        if vm.notchState == .open && Defaults[.cornerRadiusScaling] { return cornerRadiusInsets.opened.bottom }
+        if vm.notchState == .closed && vm.islandStyle == .capsule { return capsule.height / 2 }
+        return cornerRadiusInsets.closed.bottom
+    }
+
+    private var currentNotchShape: IslandShape {
+        IslandShape(style: vm.islandStyle, topCornerRadius: topCornerRadius, bottomCornerRadius: bottomCornerRadius)
     }
 
     private var computedChinWidth: CGFloat {
@@ -113,7 +114,7 @@ struct ContentView: View {
     /// `maxOpenNotchHeight` minus the header and the panel's bottom padding /
     /// margin, so header + content + padding stays within the window.
     private var openSurfaceMaxHeight: CGFloat {
-        max(120, maxOpenNotchHeight - openHeaderHeight - 24)
+        max(120, maxOpenNotchHeight - openHeaderHeight - 24 - openHeaderInset)
     }
 
     /// Height for the opened `mainLayout`:
@@ -123,7 +124,135 @@ struct ContentView: View {
     /// - closed → `nil` (intrinsic closed-pill size).
     private var openPanelHeight: CGFloat? {
         guard vm.notchState == .open else { return nil }
-        return coordinator.currentView == .ai ? nil : openNotchSize.height
+        return coordinator.currentView == .ai ? nil : openNotchSize.height + openHeaderInset
+    }
+
+    // MARK: - Capsule (display without a notch)
+
+    private var capsule: CapsuleMetrics { CapsuleMetrics(stripHeight: vm.closedNotchSize.height) }
+
+    /// The opened capsule panel is rounded at the top too, so its header sits a
+    /// little lower.
+    private var openHeaderInset: CGFloat {
+        vm.islandStyle == .capsule && vm.notchState == .open ? CapsuleMetrics.openedHeaderInset : 0
+    }
+
+    /// Gap between the island and the screen edge.
+    private var topGap: CGFloat {
+        guard vm.islandStyle == .capsule else { return 0 }
+        if vm.notchState == .open { return CapsuleMetrics.openedGap }
+        return capsuleItem == nil ? 0 : capsule.gap
+    }
+
+    /// Space between the island's edge and its content.
+    private var horizontalInset: CGFloat {
+        guard vm.notchState == .open else {
+            return vm.islandStyle == .capsule ? 0 : cornerRadiusInsets.closed.bottom
+        }
+        let shoulder = Defaults[.cornerRadiusScaling] ? cornerRadiusInsets.opened.top : cornerRadiusInsets.opened.bottom
+        // A capsule has no shoulders; `openedSideMargin` is outside its edge.
+        return vm.islandStyle == .capsule ? shoulder - CapsuleMetrics.openedSideMargin : shoulder
+    }
+
+    /// What the closed capsule shows; nil when it is hidden, or on a notch.
+    private var capsuleItem: CapsuleItem? {
+        guard vm.islandStyle == .capsule, vm.notchState == .closed, !coordinator.helloAnimationRunning else { return nil }
+        // Volume and brightness also show in full screen, where the rest hides.
+        if hudShowsHere { return .hud }
+        guard vm.effectiveClosedNotchHeight > 0 else { return nil }
+        if coordinator.expandingView.show, coordinator.expandingView.type == .battery,
+           Defaults[.showPowerStatusNotifications] {
+            return .battery
+        }
+        let content = v8ClosedPillContent
+        if content == .empty, Defaults[.selectedIdleVisualizer] != nil,
+           !musicManager.isPlaying, musicManager.isPlayerIdle {
+            return .idleAnimation
+        }
+        return .pill(content)
+    }
+
+    private var hudShowsHere: Bool {
+        guard coordinator.sneakPeek.show, sneakPeekTargetsThisScreen else { return false }
+        switch coordinator.sneakPeek.type {
+        case .volume, .brightness, .backlight, .mic: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private func capsuleContent(_ item: CapsuleItem) -> some View {
+        switch item {
+        case .hud:
+            // Reads a copy: hiding the HUD resets the value, and the bar would
+            // drop to zero while it fades out.
+            let value = coordinator.sneakPeek.value
+            CapsuleHUD(
+                type: coordinator.sneakPeek.type,
+                value: Binding(get: { value }, set: { coordinator.sneakPeek.value = $0 }),
+                icon: coordinator.sneakPeek.icon,
+                displayName: hudScreen?.localizedName,
+                height: capsule.height,
+                onChange: hudAction
+            )
+        case .battery:
+            HStack(spacing: 8) {
+                Text(batteryModel.statusText)
+                BrowBatteryView(
+                    batteryWidth: 30,
+                    isCharging: batteryModel.isCharging,
+                    isInLowPowerMode: batteryModel.isInLowPowerMode,
+                    isPluggedIn: batteryModel.isPluggedIn,
+                    levelBattery: batteryModel.levelBattery,
+                    isForNotification: true
+                )
+            }
+            .capsuleLine(height: capsule.height)
+        case .idleAnimation:
+            if let animation = Defaults[.selectedIdleVisualizer] {
+                LottieView(url: animation.url, speed: animation.speed, loopMode: .loop)
+                    .scaleEffect(animation.scale, anchor: .center)
+                    .frame(width: capsule.height - 4, height: capsule.height - 4)
+                    .clipped()
+                    .capsuleLine(height: capsule.height)
+            }
+        case let .pill(content):
+            CapsulePill(
+                content: content,
+                height: capsule.height,
+                albumArtNamespace: albumArtNamespace,
+                session: v8AttentionSession(for: content) ?? AIAppModel.shared.runningSessions.first,
+                attentionCount: v8AttentionCount,
+                mascotState: mascotFlashState ?? .idle
+            )
+        }
+    }
+
+    /// The external screen whose brightness the HUD is about.
+    private var hudScreen: NSScreen? {
+        guard coordinator.sneakPeek.type == .brightness, let target = coordinator.sneakPeek.targetScreenUUID,
+              let screen = NSScreen.screen(withUUID: target), let id = screen.displayID,
+              CGDisplayIsBuiltin(id) == 0 else { return nil }
+        return screen
+    }
+
+    /// What dragging the HUD bar changes. Nil when it cannot be set from here.
+    private var hudAction: ((CGFloat) -> Void)? {
+        switch coordinator.sneakPeek.type {
+        case .brightness:
+            if let id = hudScreen?.displayID {
+                return { level in
+                    let center = DisplayControlCenter.shared
+                    guard let display = center.externalDisplays().first(where: { $0.id == id }) else { return }
+                    center.setBrightness(Double(level), on: display)
+                }
+            }
+            return { BrightnessManager.shared.setAbsolute(value: Float32($0)) }
+        case .volume where coordinator.sneakPeek.targetScreenUUID == nil:
+            return { VolumeManager.shared.setAbsolute(Float32($0)) }
+        default:
+            return nil
+        }
     }
 
     var body: some View {
@@ -138,13 +267,8 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 let mainLayout = NotchLayout()
                     .frame(alignment: .top)
-                    .padding(
-                        .horizontal,
-                        vm.notchState == .open
-                        ? Defaults[.cornerRadiusScaling]
-                        ? (cornerRadiusInsets.opened.top) : (cornerRadiusInsets.opened.bottom)
-                        : cornerRadiusInsets.closed.bottom
-                    )
+                    .padding(.top, openHeaderInset)
+                    .padding(.horizontal, horizontalInset)
                     .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
                     // Single fill for the whole island (closed pill + open
                     // panel): `V6Palette.ink`, painted once here and clipped
@@ -167,10 +291,12 @@ struct ContentView: View {
                         }
                     }
                     .overlay(alignment: .top) {
-                        Rectangle()
-                            .fill(.black)
-                            .frame(height: 1)
-                            .padding(.horizontal, topCornerRadius)
+                        if vm.islandStyle == .notch {
+                            Rectangle()
+                                .fill(.black)
+                                .frame(height: 1)
+                                .padding(.horizontal, topCornerRadius)
+                        }
                     }
                     .shadow(
                         color: ((vm.notchState == .open || isHovering) && Defaults[.enableShadow])
@@ -198,7 +324,25 @@ struct ContentView: View {
                             .animation(vm.notchState == .open ? openAnimation : closeAnimation, value: vm.notchState)
                             .animation(.smooth, value: gestureProgress)
                     }
+                    .padding(
+                        .horizontal,
+                        vm.islandStyle == .capsule && vm.notchState == .open ? CapsuleMetrics.openedSideMargin : 0
+                    )
+                    .padding(.top, topGap)
+                    .padding(.bottom, capsuleItem == nil ? 0 : capsule.gap + vm.chinHeight)
+                    // The strip around a closed capsule, up to the screen edge,
+                    // belongs to it. macOS only sends clicks to pixels that are
+                    // not fully transparent.
+                    .background(alignment: .top) {
+                        if capsuleItem != nil {
+                            Color.black.opacity(0.01)
+                        } else if topGap > 0 {
+                            Color.black.opacity(0.01).frame(height: topGap)
+                        }
+                    }
+                    .animation(.smooth(duration: 0.3), value: capsuleItem)
                     .contentShape(Rectangle())
+                    .onGeometryChange(for: CGSize.self, of: \.size) { vm.islandSize = $0 }
                     .onHover { hovering in
                         handleHover(hovering)
                     }
@@ -275,7 +419,7 @@ struct ContentView: View {
                         //                    }
                         //                    .keyboardShortcut("E", modifiers: .command)
                     }
-                if vm.chinHeight > 0 {
+                if vm.chinHeight > 0 && vm.islandStyle == .notch {
                     Rectangle()
                         .fill(Color.black.opacity(0.01))
                         .frame(width: computedChinWidth, height: vm.chinHeight)
@@ -342,6 +486,9 @@ struct ContentView: View {
                     )
                     .padding(.top, 40)
                     Spacer()
+                } else if let item = capsuleItem {
+                    capsuleContent(item)
+                        .transition(.opacity)
                 } else {
                     if coordinator.expandingView.type == .battery && coordinator.expandingView.show
                         && vm.notchState == .closed && Defaults[.showPowerStatusNotifications]
@@ -374,26 +521,17 @@ struct ContentView: View {
                           InlineHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon, hoverAnimation: $isHovering, gestureProgress: $gestureProgress)
                               .transition(.opacity)
                       } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music) && vm.notchState == .closed && !vm.hideOnClosed && v8ClosedPillContent != .empty {
-                          // Task 2.7: single precedence-driven pill —
-                          // AI-attention > AI-running > music > mascot —
-                          // replacing the old ad-hoc AI-tab / Music /
-                          // BrowFaceAnimation branches. The `|| type ==
-                          // .music` clause preserves the old Music branch's
-                          // one exception: still show while the dedicated
-                          // music sneak-peek is expanding.
+                          // The `|| type == .music` clause: still show while
+                          // the dedicated music sneak-peek is expanding.
                           V8ClosedPill(
                               content: v8ClosedPillContent,
                               albumArtNamespace: albumArtNamespace,
                               attentionSession: v8AttentionSession(for: v8ClosedPillContent),
                               attentionCount: v8AttentionCount,
                               mascotState: mascotFlashState ?? .idle,
-                              size: vm.closedNotchSize,
-                              // Per-screen physical-notch avoidance: on a
-                              // notched MacBook `closedNotchSize.width` IS the
-                              // cutout width, so pass it as the reserved span
-                              // and the pill flanks it. External displays →
-                              // 0 → spanning layout unchanged.
-                              notchWidth: screenHasNotch(screenUUID: vm.screenUUID) ? vm.closedNotchSize.width : 0
+                              height: vm.closedNotchSize.height,
+                              // On a notched screen this IS the cutout width.
+                              notchWidth: vm.closedNotchSize.width
                           )
                           .frame(alignment: .center)
                       } else if !coordinator.expandingView.show && vm.notchState == .closed && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.selectedIdleVisualizer] != nil && !vm.hideOnClosed {
@@ -443,7 +581,7 @@ struct ContentView: View {
                       }
                   }
               }
-              .conditionalModifier(((coordinator.sneakPeek.show && sneakPeekTargetsThisScreen) && (coordinator.sneakPeek.type == .music) && vm.notchState == .closed && !vm.hideOnClosed && Defaults[.sneakPeekStyles] == .standard) || ((coordinator.sneakPeek.show && sneakPeekTargetsThisScreen) && (coordinator.sneakPeek.type != .music) && (vm.notchState == .closed))) { view in
+              .conditionalModifier(vm.islandStyle == .notch && (((coordinator.sneakPeek.show && sneakPeekTargetsThisScreen) && (coordinator.sneakPeek.type == .music) && vm.notchState == .closed && !vm.hideOnClosed && Defaults[.sneakPeekStyles] == .standard) || ((coordinator.sneakPeek.show && sneakPeekTargetsThisScreen) && (coordinator.sneakPeek.type != .music) && (vm.notchState == .closed)))) { view in
                   view
                       .fixedSize()
               }
@@ -535,14 +673,12 @@ struct ContentView: View {
     // MARK: - Rainbow halo
 
     /// Same corner radii as `currentNotchShape` but as an open path —
-    /// only the two concave shoulders + the bottom U, no top edge.
-    private var currentNotchBottomBorder: NotchBottomBorder {
-        NotchBottomBorder(
-            topCornerRadius: topCornerRadius,
-            bottomCornerRadius: ((vm.notchState == .open) && Defaults[.cornerRadiusScaling])
-                ? cornerRadiusInsets.opened.bottom
-                : cornerRadiusInsets.closed.bottom
-        )
+    /// only the two concave shoulders + the bottom U, no top edge. A capsule
+    /// is stroked all the way around.
+    private var currentNotchBottomBorder: IslandShape {
+        var shape = currentNotchShape
+        shape.openTop = true
+        return shape
     }
 
     /// Animated angular-gradient stroke that runs along the notch's
@@ -690,16 +826,21 @@ struct ContentView: View {
     /// the built-in mascot (`IdleLottieActivity` stays a separate fallback
     /// below this pill for that case).
     private var v8ClosedPillContent: ClosedPillContent {
-        AIAppModel.shared.closedPillContent(
-            musicPlaying: (musicManager.isPlaying || !musicManager.isPlayerIdle) && coordinator.musicLiveActivityEnabled,
+        // A capsule has no room below for the new-song peek, so it shows the
+        // song itself for that long.
+        let songPeek = vm.islandStyle == .capsule && coordinator.sneakPeek.show && coordinator.sneakPeek.type == .music
+            && Defaults[.sneakPeekStyles] == .standard
+        return AIAppModel.shared.closedPillContent(
+            musicPlaying: songPeek
+                || ((musicManager.isPlaying || !musicManager.isPlayerIdle) && coordinator.musicLiveActivityEnabled),
             mascotEnabled: showNotHumanFace && Defaults[.selectedIdleVisualizer] == nil
         )
     }
 
-    /// The session backing a `.aiAttention` pill, and how many sessions are
+    /// The session backing an `.attention` pill, and how many sessions are
     /// currently tied for that slot (`V8ClosedPill`'s trailing count badge).
     private func v8AttentionSession(for content: ClosedPillContent) -> AgentSession? {
-        guard case let .aiAttention(sessionID) = content else { return nil }
+        guard case let .attention(sessionID) = content else { return nil }
         return AIAppModel.shared.state.sessionsByID[sessionID]
     }
 

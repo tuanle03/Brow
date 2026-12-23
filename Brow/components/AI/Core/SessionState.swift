@@ -66,13 +66,14 @@ struct SessionState: Equatable, Sendable {
         switch event {
         case let .sessionStarted(payload):
             let previous = sessionsByID[payload.sessionID]
+            let turnGoesOn = payload.keepsTurn == true && previous?.phase == .running
             var session = AgentSession(
                 id: payload.sessionID,
                 title: payload.title,
                 tool: payload.tool,
                 origin: payload.origin,
                 attachmentState: .attached,
-                phase: payload.initialPhase,
+                phase: turnGoesOn ? .running : payload.initialPhase,
                 summary: payload.summary,
                 updatedAt: payload.timestamp,
                 firstSeenAt: previous?.firstSeenAt,

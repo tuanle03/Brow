@@ -67,10 +67,12 @@ enum ClaudeEventMapping {
                 title: sessionTitle(cwd: cwd),
                 tool: .claudeCode,
                 origin: .live,
-                initialPhase: .running,
+                // Nothing was asked yet: the first prompt starts the work.
+                initialPhase: .idle,
                 summary: sessionStartSummary(source: p.source),
                 timestamp: timestamp,
-                jumpTarget: context.flatMap { JumpTarget(context: $0, cwd: cwd) }
+                jumpTarget: context.flatMap { JumpTarget(context: $0, cwd: cwd) },
+                keepsTurn: p.source == "compact"
             )
             return [.sessionStarted(started)]
 

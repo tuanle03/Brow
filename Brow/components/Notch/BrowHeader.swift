@@ -27,9 +27,10 @@ struct BrowHeader: View {
             .blur(radius: vm.notchState == .closed ? 20 : 0)
             .zIndex(2)
 
-            if vm.notchState == .open {
+            // Only a physical notch needs its space kept free.
+            if vm.notchState == .open && vm.islandStyle == .notch {
                 Rectangle()
-                    .fill(NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0 > 0 ? .black : .clear)
+                    .fill(.black)
                     .frame(width: vm.closedNotchSize.width)
                     .mask {
                         NotchShape()
