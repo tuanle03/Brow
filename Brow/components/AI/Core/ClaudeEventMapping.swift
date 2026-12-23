@@ -25,6 +25,37 @@ enum ClaudeEventMapping {
         _ payload: ClaudeCodeIncomingEvent,
         context: AgentBridgeEnvelope.HookRuntimeContextDTO?
     ) -> [AgentEvent] {
+        let events = sessionEvents(payload, context: context)
+        guard let location = jumpTargetEvent(payload, context: context) else { return events }
+        return events + [location]
+    }
+
+    /// Terminals move: a tmux session is attached elsewhere, a tab is closed and
+    /// resumed. Every event that proves the session is alive refreshes where it
+    /// lives, which also covers sessions Brow first meets mid-flight.
+    /// `SessionStart` already carries its target; `SessionEnd` no longer needs one.
+    private static func jumpTargetEvent(
+        _ payload: ClaudeCodeIncomingEvent,
+        context: AgentBridgeEnvelope.HookRuntimeContextDTO?
+    ) -> AgentEvent? {
+        let sessionID: String?
+        let cwd: String?
+        switch payload.event {
+        case .userPromptSubmit(let p):  (sessionID, cwd) = (p.sessionID, p.cwd)
+        case .permissionRequest(let p): (sessionID, cwd) = (p.sessionID, p.projectDirectory ?? p.cwd)
+        case .stop(let p):              (sessionID, cwd) = (p.sessionID, p.projectDirectory ?? p.cwd)
+        case .sessionStart, .sessionEnd, .notification, .unknown: return nil
+        }
+        guard let sessionID, let context, let target = JumpTarget(context: context, cwd: cwd) else { return nil }
+        return .jumpTargetUpdated(JumpTargetUpdated(
+            sessionID: sessionID, jumpTarget: target, timestamp: payload.receivedAt
+        ))
+    }
+
+    private static func sessionEvents(
+        _ payload: ClaudeCodeIncomingEvent,
+        context: AgentBridgeEnvelope.HookRuntimeContextDTO?
+    ) -> [AgentEvent] {
         let timestamp = payload.receivedAt
 
         switch payload.event {
@@ -39,7 +70,7 @@ enum ClaudeEventMapping {
                 initialPhase: .running,
                 summary: sessionStartSummary(source: p.source),
                 timestamp: timestamp,
-                jumpTarget: buildJumpTarget(context: context, cwd: cwd)
+                jumpTarget: context.flatMap { JumpTarget(context: $0, cwd: cwd) }
             )
             return [.sessionStarted(started)]
 
@@ -65,7 +96,14 @@ enum ClaudeEventMapping {
                 timestamp: timestamp,
                 title: titleFromCwd(p.cwd)
             )
-            return [.activityUpdated(activity)]
+            // The reducer keeps the first `initialUserPrompt` it sees, so
+            // sending both on every prompt is safe.
+            let metadata = SessionMetadataUpdated(
+                sessionID: sessionID,
+                claudeMetadata: ClaudeSessionMetadata(initialUserPrompt: trimmed, lastUserPrompt: trimmed),
+                timestamp: timestamp
+            )
+            return [.activityUpdated(activity), .sessionMetadataUpdated(metadata)]
 
         case .permissionRequest(let p):
             guard let sessionID = p.sessionID else { return [] }
@@ -107,7 +145,7 @@ enum ClaudeEventMapping {
 
     // MARK: - SessionStart helpers
 
-    private static func sessionTitle(cwd: String?) -> String {
+    static func sessionTitle(cwd: String?) -> String {
         guard let cwd, !cwd.isEmpty else { return SessionState.genericFallbackTitle }
         let base = (cwd as NSString).lastPathComponent
         return base.isEmpty ? SessionState.genericFallbackTitle : base
@@ -128,23 +166,6 @@ enum ClaudeEventMapping {
         case "compact": return "Session compacted."
         default:        return "Session started."
         }
-    }
-
-    private static func buildJumpTarget(
-        context: AgentBridgeEnvelope.HookRuntimeContextDTO?,
-        cwd: String?
-    ) -> JumpTarget? {
-        guard let context, let terminalApp = context.terminalApp, !terminalApp.isEmpty else { return nil }
-        let workingDirectory = context.cwd ?? cwd
-        let name = sessionTitle(cwd: workingDirectory)
-        return JumpTarget(
-            terminalApp: terminalApp,
-            workspaceName: name,
-            paneTitle: name,
-            workingDirectory: workingDirectory,
-            terminalSessionID: context.terminalSessionID,
-            terminalTTY: context.tty
-        )
     }
 
     // MARK: - PermissionRequest

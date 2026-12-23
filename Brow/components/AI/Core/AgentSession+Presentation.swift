@@ -41,23 +41,17 @@ extension AgentSession {
         return trimmedTitle
     }
 
-    /// The session's opening prompt (session topic), falling back to the
-    /// latest prompt if no initial one was recorded. Ported from the
-    /// reference's `spotlightHeadlinePromptText`.
-    private var spotlightHeadlinePromptText: String? {
+    /// The session's opening prompt (its topic), falling back to the latest
+    /// prompt if no initial one was recorded.
+    private var openingPrompt: String? {
         let initial = claudeMetadata?.initialUserPrompt ?? codexMetadata?.initialUserPrompt
-        let latest = claudeMetadata?.lastUserPrompt ?? codexMetadata?.lastUserPrompt
-        return (initial?.isEmpty == false ? initial : nil) ?? (latest?.isEmpty == false ? latest : nil)
+        return (initial?.isEmpty == false ? initial : nil) ?? latestUserPromptText
     }
 
-    /// "workspace · prompt" headline for the session row. Ported from the
-    /// reference's `spotlightHeadlineText`, minus the worktree-branch
-    /// segment (see this file's doc comment).
-    var spotlightHeadline: String {
-        guard let prompt = spotlightHeadlinePromptText else {
-            return spotlightWorkspaceName
-        }
-        return spotlightWorkspaceName.isEmpty ? prompt : "\(spotlightWorkspaceName) · \(prompt)"
+    /// Row title: what the session is about, so that several sessions in one
+    /// project can be told apart. The project name until a prompt is known.
+    var rowTitle: String {
+        openingPrompt.map(Self.oneLine) ?? spotlightWorkspaceName
     }
 
     /// The most recent user prompt for this session (latest, else the
@@ -78,11 +72,26 @@ extension AgentSession {
         return tool
     }
 
-    /// One-line row subtitle: the last user prompt as "You: …" when we have
-    /// one (reads like a TODO of asks), else the current status `summary`.
+    /// One-line row subtitle: the project (when the title is a prompt), then
+    /// what is being asked for, the latest prompt, or the current status —
+    /// never a repeat of the title.
     var rowSubtitle: String {
-        if let prompt = latestUserPromptText { return "You: \(prompt)" }
-        return summary
+        guard let openingPrompt else { return summary }
+        var parts = [spotlightWorkspaceName]
+        if phase.requiresAttention {
+            parts.append(summary)
+        } else if let latest = latestUserPromptText, latest != openingPrompt {
+            parts.append("You: \(Self.oneLine(latest))")
+        } else if !summary.hasPrefix("You: ") {
+            parts.append(summary)
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Prompts are often multi-line; a `lineLimit(1)` label would show only the
+    /// first line of one.
+    private static func oneLine(_ text: String) -> String {
+        text.prefix(200).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// v8 UI-only staleness: keeps `phase` unchanged, but lets callers fold

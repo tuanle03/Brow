@@ -65,7 +65,7 @@ struct SessionState: Equatable, Sendable {
     mutating func apply(_ event: AgentEvent) {
         switch event {
         case let .sessionStarted(payload):
-            let preservedFirstSeenAt = sessionsByID[payload.sessionID]?.firstSeenAt
+            let previous = sessionsByID[payload.sessionID]
             var session = AgentSession(
                 id: payload.sessionID,
                 title: payload.title,
@@ -75,10 +75,12 @@ struct SessionState: Equatable, Sendable {
                 phase: payload.initialPhase,
                 summary: payload.summary,
                 updatedAt: payload.timestamp,
-                firstSeenAt: preservedFirstSeenAt,
-                jumpTarget: payload.jumpTarget,
-                claudeMetadata: payload.claudeMetadata,
-                codexMetadata: payload.codexMetadata,
+                firstSeenAt: previous?.firstSeenAt,
+                // `SessionStart` also fires on compact and resume, with the same
+                // id: it is the same conversation, so keep what is known.
+                jumpTarget: payload.jumpTarget ?? previous?.jumpTarget,
+                claudeMetadata: payload.claudeMetadata ?? previous?.claudeMetadata,
+                codexMetadata: payload.codexMetadata ?? previous?.codexMetadata,
                 isRemote: payload.isRemote,
                 isHookManaged: payload.origin == .live
             )
@@ -159,27 +161,27 @@ struct SessionState: Equatable, Sendable {
             upsert(session)
 
         case let .jumpTargetUpdated(payload):
-            // ponytail: upserts like activityUpdated/permissionRequested,
-            // but no mapper produces this case yet (Claude/Codex event
-            // mapping doesn't emit it) — revisit for the same isSessionEnd-
-            // style false-positive risk as sessionCompleted once one does.
-            guard var session = upsertedSession(id: payload.sessionID, timestamp: payload.timestamp) else {
+            // Existing sessions only. The mapper sends this alongside `Stop`
+            // too, and creating a session here would bring back the spurious
+            // "done" card that `sessionCompleted` guards against. Knowing where
+            // a session lives is not activity, so `updatedAt` stays as it is.
+            guard var session = sessionsByID[payload.sessionID], payload.timestamp >= session.updatedAt else {
                 return
             }
 
             session.jumpTarget = payload.jumpTarget
-            session.updatedAt = payload.timestamp
             upsert(session)
 
         case let .sessionMetadataUpdated(payload):
-            // ponytail: same "no producer yet" note as jumpTargetUpdated above.
             guard var session = upsertedSession(id: payload.sessionID, timestamp: payload.timestamp) else {
                 return
             }
 
             // Each field is independently optional — a Claude-only update
             // leaves `codexMetadata` nil meaning "untouched", not "clear it".
-            if let claudeMetadata = payload.claudeMetadata { session.claudeMetadata = claudeMetadata }
+            if let claudeMetadata = payload.claudeMetadata {
+                session.claudeMetadata = claudeMetadata.merged(onto: session.claudeMetadata)
+            }
             if let codexMetadata = payload.codexMetadata { session.codexMetadata = codexMetadata }
             session.updatedAt = payload.timestamp
             upsert(session)

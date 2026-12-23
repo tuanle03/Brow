@@ -3,22 +3,17 @@
 //  Brow
 //
 //  Task 2.5: one row in the v8 session list — a phase-tinted state dot,
-//  the headline (`AgentSession.spotlightHeadline`: workspace · prompt),
-//  a one-line status/summary, and a trailing agent chip + relative age +
+//  the title (`AgentSession.rowTitle`: the opening prompt), a one-line
+//  subtitle (project, then status), and a trailing agent chip + relative age +
 //  detail chevron. Built directly against Brow's own v8 palette
 //  (`V6Palette`, `IslandStatus.tint(for:)`, `AgentTool.brandColor`) — the
 //  reference's `IslandSessionRow` (`IslandPanelView.swift`) isn't present
 //  in this repo's vendored reference checkout, so this is a from-scratch
 //  layout following the brief's row spec rather than a line-for-line port.
 //
-//  "Jump-first, spatial-split" tap semantics: tapping the row body invokes
-//  `onJump` — the caller wires this to `TerminalJumpService` in Task 2.7;
-//  here it defaults to a no-op so previews/tests don't need a real jump
-//  target. Tapping the chevron only toggles this row's own detail
-//  disclosure and never jumps.
-//
-//  NOT wired into ContentView (Task 2.7's job) — this is a standalone,
-//  previewable component.
+//  "Jump-first, spatial-split" semantics: the row body is one button that
+//  invokes `onJump` (`ContentView` wires it to `TerminalJumpService`). The
+//  chevron next to it only toggles this row's own detail and never jumps.
 //
 
 import SwiftUI
@@ -28,38 +23,18 @@ struct SessionRowView: View {
     var onJump: (AgentSession) -> Void = { _ in }
 
     @State private var isExpanded = false
+    @State private var isHovering = false
 
     private var tint: Color { IslandStatus.tint(for: session.phase) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Circle()
-                    .fill(tint)
-                    .frame(width: 8, height: 8)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(session.spotlightWorkspaceName)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(V6Palette.paper)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Text(session.rowSubtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(V6Palette.paper.opacity(0.6))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                Spacer(minLength: 8)
-
-                agentChip
-                ageLabel
+                Button { onJump(session) } label: { summaryLine }
+                    .buttonStyle(.plain)
+                    .help("Open this session in its terminal")
                 chevronButton
             }
-            .contentShape(Rectangle())
-            .onTapGesture { onJump(session) }
 
             if isExpanded {
                 detail
@@ -68,7 +43,37 @@ struct SessionRowView: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 16)
+        .background(V6Palette.paper.opacity(isHovering ? 0.06 : 0))
         .background(V6Palette.ink)
+        .onHover { isHovering = $0 }
+    }
+
+    private var summaryLine: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(tint)
+                .frame(width: 8, height: 8)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.rowTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(V6Palette.paper)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(session.rowSubtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(V6Palette.paper.opacity(0.6))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 8)
+
+            agentChip
+            ageLabel
+        }
+        .contentShape(Rectangle())
     }
 
     private var agentChip: some View {

@@ -348,11 +348,31 @@ enum ManagedHookBinary {
 
         let upToDate = fm.fileExists(atPath: installed.path)
             && (try? Data(contentsOf: bundled)) == (try? Data(contentsOf: installed))
-        if !upToDate {
-            try? fm.removeItem(at: installed)
-            try fm.copyItem(at: bundled, to: installed)
+        if upToDate {
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: installed.path)
+            return installed
         }
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: installed.path)
+        // Rename over the old copy instead of delete + copy: a hook that fires
+        // mid-update then runs either the old or the new binary, never a missing
+        // or half-written one.
+        let staged = installed.appendingPathExtension("new")
+        try? fm.removeItem(at: staged)
+        try fm.copyItem(at: bundled, to: staged)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staged.path)
+        guard rename(staged.path, installed.path) == 0 else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         return installed
+    }
+
+    /// Brings an already-installed hook up to date after an app update. Does
+    /// nothing if the user never installed the hook.
+    static func refreshIfInstalled() {
+        guard FileManager.default.fileExists(atPath: installedURL.path) else { return }
+        do {
+            try ensureInstalled()
+        } catch {
+            NSLog("ManagedHookBinary: refresh failed: \(error.localizedDescription)")
+        }
     }
 }

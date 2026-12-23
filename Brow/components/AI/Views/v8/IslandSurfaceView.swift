@@ -78,7 +78,8 @@ struct IslandSurfaceView: View {
 
     var body: some View {
         AutoHeightScrollView(maxHeight: maxContentHeight) {
-            Group {
+            VStack(spacing: 0) {
+                if let notice = model.notice { noticeRow(notice) }
                 switch surface {
                 case .closed:
                     EmptyView()
@@ -96,6 +97,7 @@ struct IslandSurfaceView: View {
             // content doesn't sit flush at the panel's top edge.
             .padding(.top, 6)
             .animation(surfaceAnimation, value: surface)
+            .animation(.smooth(duration: 0.2), value: model.notice)
         }
     }
 
@@ -111,12 +113,53 @@ struct IslandSurfaceView: View {
         @ViewBuilder content: (AgentSession) -> Content
     ) -> some View {
         if let session = model.state.sessionsByID[sessionID] {
-            shell { content(session) }
+            shell {
+                VStack(spacing: 0) {
+                    cardHeader(session)
+                    content(session)
+                }
+            }
         } else {
             // The session vanished (e.g. resolved/ended) between the
             // surface being set and this render — nothing to show.
             EmptyView()
         }
+    }
+
+    /// Which session a card belongs to, and the way to it.
+    private func cardHeader(_ session: AgentSession) -> some View {
+        HStack(spacing: 8) {
+            Text(session.spotlightWorkspaceName)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(V6Palette.paper)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button { onJump(session) } label: {
+                Label("Open terminal", systemImage: "arrow.up.forward")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(V6Palette.paper.opacity(0.7))
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+    }
+
+    private func noticeRow(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(IslandStatus.waitingForApproval)
+            Text(text)
+                .foregroundStyle(V6Palette.paper.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
