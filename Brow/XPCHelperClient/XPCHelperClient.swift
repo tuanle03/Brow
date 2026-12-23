@@ -11,6 +11,7 @@ final class XPCHelperClient: NSObject {
     private var connection: NSXPCConnection?
     private var lastKnownAuthorization: Bool?
     private var monitoringTask: Task<Void, Never>?
+    private var permissionObserver: NSObjectProtocol?
     
     deinit {
         connection?.invalidate()
@@ -81,6 +82,24 @@ final class XPCHelperClient: NSObject {
                 do {
                     try await Task.sleep(for: .seconds(interval))
                 } catch { break }
+            }
+        }
+    }
+
+    /// Rechecks whenever macOS reports a change to anyone's Accessibility
+    /// permission. The new value can lag behind the notification, hence the
+    /// repeated checks; `notifyAuthorizationChange` only reports real changes.
+    @MainActor
+    func watchAccessibilityPermission() {
+        guard permissionObserver == nil else { return }
+        permissionObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                for delay in [0, 300, 700] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    _ = await self?.isAccessibilityAuthorized()
+                }
             }
         }
     }

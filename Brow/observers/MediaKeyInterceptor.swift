@@ -103,6 +103,8 @@ final class MediaKeyInterceptor {
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         }
+        // Disabling alone leaves the tap registered with the window server.
+        if let eventTap { CFMachPortInvalidate(eventTap) }
         runLoopSource = nil
         eventTap = nil
     }
@@ -110,9 +112,10 @@ final class MediaKeyInterceptor {
     // MARK: - Event Handling
     
     private func handleEvent(type: CGEventType, _ cgEvent: CGEvent) -> Unmanaged<CGEvent>? {
-        // macOS disables slow taps; turn it straight back on.
+        // macOS disables slow taps; turn it straight back on. Not without the
+        // permission, though: every key would then go into the tap and get lost.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+            if let eventTap, AXIsProcessTrusted() { CGEvent.tapEnable(tap: eventTap, enable: true) }
             return Unmanaged.passUnretained(cgEvent)
         }
         if type == .keyDown || type == .keyUp {

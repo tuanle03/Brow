@@ -184,8 +184,17 @@ class BrowViewCoordinator: ObservableObject {
             forName: Notification.Name.accessibilityAuthorizationChanged,
             object: nil,
             queue: .main
-        ) { _ in
+        ) { note in
+            let granted = note.userInfo?["granted"] as? Bool ?? false
             Task { @MainActor in
+                // macOS drops every key that passes through the tap of an app
+                // that lost the permission, so the tap has to go at once. Dimming
+                // goes with it: without keys it could not be undone.
+                guard granted else {
+                    MediaKeyInterceptor.shared.stop()
+                    DisplayControlCenter.shared.stop()
+                    return
+                }
                 if Defaults[.externalDisplayControl] {
                     DisplayControlCenter.shared.start()
                 }
@@ -194,6 +203,8 @@ class BrowViewCoordinator: ObservableObject {
                 }
             }
         }
+
+        XPCHelperClient.shared.watchAccessibilityPermission()
 
         // Observe changes to hudReplacement
         hudReplacementCancellable = Defaults.publisher(.hudReplacement)
