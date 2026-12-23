@@ -92,6 +92,15 @@ final class DisplayKeyCarbonGuardTests: XCTestCase {
         return status == noErr
     }
 
+    func testEveryDisplayShortcutIsGuarded() {
+        DisplayKeyCarbonGuard.install()
+        for action in DisplayKeyAction.allCases {
+            KeyboardShortcuts.setShortcut(.init(.f6, modifiers: [.control]), for: action.shortcutName)
+            XCTAssertTrue(canRegisterCarbonHotKey(keyCode: 97, carbonModifiers: 4096), "\(action) registered a Carbon hotkey")
+            KeyboardShortcuts.reset(action.shortcutName)
+        }
+    }
+
     func testDefaultBindingsAreNotCarbonHotKeys() {
         DisplayKeyCarbonGuard.install()
         for code in [122, 120, 109, 103, 111] {

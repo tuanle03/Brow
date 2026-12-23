@@ -102,6 +102,15 @@ struct SwallowedKeyTracker {
 /// only, so their Carbon registration is undone after every change. The
 /// same change notification invalidates the cached bindings.
 enum DisplayKeyCarbonGuard {
+    /// Spelled out, because the notification below can arrive while one of the
+    /// `KeyboardShortcuts.Name` constants is still being created: with nothing
+    /// stored yet, creating it saves its default and posts the change. Reading
+    /// that constant again at that point crashes.
+    private static let guardedNames: Set<String> = [
+        "displayBrightnessDown", "displayBrightnessUp",
+        "displayVolumeMute", "displayVolumeDown", "displayVolumeUp",
+    ]
+
     private static let lock = NSLock()
     private static var observer: NSObjectProtocol?
     private static var cachedBindings: [ShortcutBinding]?
@@ -114,11 +123,11 @@ enum DisplayKeyCarbonGuard {
                 forName: Notification.Name("KeyboardShortcuts_shortcutByNameDidChange"), object: nil, queue: nil
             ) { note in
                 guard let name = note.userInfo?["name"] as? KeyboardShortcuts.Name,
-                      DisplayKeyAction.allCases.contains(where: { $0.shortcutName == name }) else { return }
+                      guardedNames.contains(name.rawValue) else { return }
                 lock.lock()
                 cachedBindings = nil
                 lock.unlock()
-                disableAll()
+                KeyboardShortcuts.disable(name)
             }
         }
         cachedBindings = nil
