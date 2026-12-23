@@ -136,5 +136,16 @@ final class ClaudeEventMappingTests: XCTestCase {
         XCTAssertEqual(payload.sessionID, "sess-abc123")
         XCTAssertEqual(payload.tool, .claudeCode)
         XCTAssertEqual(payload.title, "project")
+        XCTAssertEqual(payload.initialPhase, .idle)
+        XCTAssertNotEqual(payload.keepsTurn, true)
+    }
+
+    func testCompactingKeepsTheTurn() throws {
+        let json = #"{"hook_event_name":"SessionStart","session_id":"s","source":"compact","cwd":"/tmp/p"}"#
+        let incoming = try XCTUnwrap(ClaudeCodeIncomingEvent.decode(from: Data(json.utf8)))
+        guard case let .sessionStarted(payload)? = ClaudeEventMapping.mapClaudeEvent(incoming, context: nil).first else {
+            return XCTFail("Expected .sessionStarted")
+        }
+        XCTAssertEqual(payload.keepsTurn, true)
     }
 }

@@ -60,6 +60,48 @@ enum MusicPlayerImageSizes {
     return (screen?.safeAreaInsets.top ?? 0) > 0
 }
 
+/// Height of the strip the closed island lives in on a display without a notch.
+/// A display whose menu bar is hidden, or drawn on another display, reports 0:
+/// matching that would leave nothing to see. Only a custom height of 0 hides it.
+func nonNotchStripHeight(mode: WindowHeightMode, custom: CGFloat, menuBar: CGFloat) -> CGFloat {
+    guard mode == .matchMenuBar else { return custom }
+    return menuBar > 0 ? max(24, menuBar) : 32
+}
+
+/// Geometry of the capsule inside its strip. The gap above it still belongs to
+/// the capsule for the pointer.
+struct CapsuleMetrics: Equatable {
+    /// Gap between the opened panel and the screen edge.
+    static let openedGap: CGFloat = 6
+    /// Room on both sides of the opened panel, so its shadow is not cut off.
+    static let openedSideMargin: CGFloat = 12
+    /// Extra room above the opened header, clear of the rounded corners.
+    static let openedHeaderInset: CGFloat = 8
+
+    let gap: CGFloat
+    let height: CGFloat
+
+    init(stripHeight: CGFloat) {
+        gap = stripHeight < 28 ? 2 : 3
+        height = max(18, stripHeight - 2 * gap)
+    }
+}
+
+/// The area that counts as "over the island". A closed capsule is as wide as
+/// its content. An opened panel is never smaller than its nominal size, so that
+/// one shrinking under a resting pointer stays open, and the AI panel can be
+/// taller.
+func islandHoverSize(style: IslandStyle, isOpen: Bool, nominal: CGSize, laidOut: CGSize) -> CGSize {
+    if isOpen { return CGSize(width: nominal.width, height: max(nominal.height, laidOut.height)) }
+    return style == .capsule && laidOut != .zero ? laidOut : nominal
+}
+
+/// Whether `point` is over an island of `size`, centered at the top edge of
+/// `screen` (AppKit coordinates).
+func islandContains(_ point: NSPoint, screen: CGRect, size: CGSize) -> Bool {
+    point.y >= screen.maxY - size.height && abs(point.x - screen.midX) <= size.width / 2
+}
+
 /// Total closed-pill width on a notched display: two equal content lanes
 /// flanking the reserved physical-notch span, so the empty center gap stays
 /// centered on the cutout (the pill is centered on screen, so equal lanes
@@ -101,10 +143,11 @@ func notchedClosedPillWidth(notchWidth: CGFloat, laneWidth: CGFloat) -> CGFloat 
             }
         } else {
             // This is a display WITHOUT a notch - use non-notch height settings
-            notchHeight = Defaults[.nonNotchHeight]
-            if Defaults[.nonNotchHeightMode] == .matchMenuBar {
-                notchHeight = screen.frame.maxY - screen.visibleFrame.maxY
-            }
+            notchHeight = nonNotchStripHeight(
+                mode: Defaults[.nonNotchHeightMode],
+                custom: Defaults[.nonNotchHeight],
+                menuBar: screen.frame.maxY - screen.visibleFrame.maxY
+            )
         }
     }
 

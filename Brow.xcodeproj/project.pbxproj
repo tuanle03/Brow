@@ -119,6 +119,7 @@
 		27183DA8FC02DB2047F52729 /* AgentEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D3FE9F7444EF4D457F53B5 /* AgentEvent.swift */; };
 		31C3D8AA6A2F3676C2C386A2 /* CardActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8C0A60644924EACB99937CB /* CardActionTests.swift */; };
 		3201DB9F271867FF164C5629 /* DDCPacket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 532FDF54301753555077FE33 /* DDCPacket.swift */; };
+		332C39F78CDEFC206147FBCA /* CapsulePill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ECD103E7701A7E1BB923F5A /* CapsulePill.swift */; };
 		36A270BF47F35431846EBE6E /* DisplayControlCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 714767A6B10AAEB8E1381EE3 /* DisplayControlCenter.swift */; };
 		3D8A9039CB32677DB3CDB507 /* SessionStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8027DC9707258E183769CB /* SessionStateTests.swift */; };
 		3E3954F521A76388B727F45C /* ClaudeEventMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD9C34B5867B8BAB2685BCA /* ClaudeEventMapping.swift */; };
@@ -206,6 +207,7 @@
 		D35FE994D92D4D4E9E8A7880 /* ClaudeCodeHookInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9827C1AD5BA0F5A25573640C /* ClaudeCodeHookInstaller.swift */; };
 		D538121168B5C735A0DF143C /* BrowMascot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D14452ED0A9D6795FB34556 /* BrowMascot.swift */; };
 		D588407057AD4326B96880FF /* AgentBridgeEnvelopeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F93E46F9C2B4A1592780CBB /* AgentBridgeEnvelopeTests.swift */; };
+		DB92C48EE25992B23A443C02 /* IslandShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2941180311BDFEAB244773B0 /* IslandShape.swift */; };
 		DE170278E9EA05C3036CB45F /* DisplayControlRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7607EE722A69727C88E4FA10 /* DisplayControlRouter.swift */; };
 		E75CD6DA7290AC2158237DA9 /* TmuxLocator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FE6445C87E270323B172F86 /* TmuxLocator.swift */; };
 		E7903118337E5DECAABB83F1 /* SessionListDerivationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85714159A8A881912862B7C3 /* SessionListDerivationTests.swift */; };
@@ -390,6 +392,8 @@
 		14E9FEAD2C7325770062E83F /* Button+Bouncing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Button+Bouncing.swift"; sourceTree = "<group>"; };
 		14FC6E4F2C7DED5600C7BEA5 /* DataTypes+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DataTypes+Extensions.swift"; sourceTree = "<group>"; };
 		1900068085576BFABF955900 /* IslandDesignPalette.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IslandDesignPalette.swift; sourceTree = "<group>"; };
+		1ECD103E7701A7E1BB923F5A /* CapsulePill.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CapsulePill.swift; sourceTree = "<group>"; };
+		2941180311BDFEAB244773B0 /* IslandShape.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IslandShape.swift; sourceTree = "<group>"; };
 		2D37ACBE46042CA897FE17D7 /* AudioOutput.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioOutput.swift; sourceTree = "<group>"; };
 		32BA6C5A41A6A419B7511B48 /* AISettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AISettingsView.swift; sourceTree = "<group>"; };
 		38F6C46CB18EAE333F01388B /* QuestionCardView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
@@ -1033,6 +1037,7 @@
 				14D570C52C5F38210011E668 /* BrowHeader.swift */,
 				14D570D12C5F6C6A0011E668 /* BrowExtrasMenu.swift */,
 				1471A8582C6281BD0058408D /* BrowNotchWindow.swift */,
+				2941180311BDFEAB244773B0 /* IslandShape.swift */,
 			);
 			path = Notch;
 			sourceTree = "<group>";
@@ -1095,6 +1100,7 @@
 				38F6C46CB18EAE333F01388B /* QuestionCardView.swift */,
 				0EA7DB8CE255DD7FF015F73E /* CompletionCardView.swift */,
 				BA292F294EE4B4A7A46DC83D /* IslandSurfaceView.swift */,
+				1ECD103E7701A7E1BB923F5A /* CapsulePill.swift */,
 			);
 			name = v8;
 			path = v8;
@@ -1504,6 +1510,8 @@
 				36A270BF47F35431846EBE6E /* DisplayControlCenter.swift in Sources */,
 				E75CD6DA7290AC2158237DA9 /* TmuxLocator.swift in Sources */,
 				CD2091A384F5CFBFBF89B06E /* DimmingOverlay.swift in Sources */,
+				DB92C48EE25992B23A443C02 /* IslandShape.swift in Sources */,
+				332C39F78CDEFC206147FBCA /* CapsulePill.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

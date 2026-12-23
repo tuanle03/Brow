@@ -36,6 +36,13 @@ class BrowViewModel: NSObject, ObservableObject {
 
     @Published var notchSize: CGSize = getClosedNotchSize()
     @Published var closedNotchSize: CGSize = getClosedNotchSize()
+
+    /// The island as laid out right now, including the gap above a capsule.
+    /// Written by `ContentView`; not published, nothing is drawn from it.
+    var islandSize: CGSize = .zero
+
+    /// Per screen: a notch to hug, or a free-floating capsule.
+    var islandStyle: IslandStyle { screenHasNotch(screenUUID: screenUUID) ? .notch : .capsule }
     
     let webcamManager = WebcamManager.shared
     @Published var isCameraExpanded: Bool = false
@@ -177,16 +184,11 @@ class BrowViewModel: NSObject, ObservableObject {
     }
     
     func isMouseHovering(position: NSPoint = NSEvent.mouseLocation) -> Bool {
-        let screenFrame = getScreenFrame(screenUUID)
-        if let frame = screenFrame {
-            
-            let baseY = frame.maxY - notchSize.height
-            let baseX = frame.midX - notchSize.width / 2
-            
-            return position.y >= baseY && position.x >= baseX && position.x <= baseX + notchSize.width
-        }
-        
-        return false
+        guard let frame = getScreenFrame(screenUUID) else { return false }
+        let size = islandHoverSize(
+            style: islandStyle, isOpen: notchState == .open, nominal: notchSize, laidOut: islandSize
+        )
+        return islandContains(position, screen: frame, size: size)
     }
 
     func open() {

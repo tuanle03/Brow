@@ -16,6 +16,44 @@ final class SessionStateTests: XCTestCase {
         XCTAssertEqual(st.sessionsByID["s1"]?.phase, .running)
     }
 
+    private func start(_ st: inout SessionState, at t: TimeInterval, compact: Bool = false) {
+        st.apply(.sessionStarted(.init(
+            sessionID: "s1", title: "r", tool: .claudeCode, initialPhase: .idle, summary: "", timestamp: ts(t), keepsTurn: compact
+        )))
+    }
+
+    private func prompt(_ st: inout SessionState, at t: TimeInterval) {
+        st.apply(.activityUpdated(.init(sessionID: "s1", summary: "You: hi", phase: .running, timestamp: ts(t))))
+    }
+
+    func testNewSessionIsIdleUntilTheFirstPrompt() {
+        var st = SessionState()
+        start(&st, at: 1)
+        XCTAssertEqual(st.sessionsByID["s1"]?.phase, .idle)
+        prompt(&st, at: 2)
+        XCTAssertEqual(st.sessionsByID["s1"]?.phase, .running)
+    }
+
+    func testCompactingKeepsARunningSessionRunning() {
+        var st = SessionState()
+        start(&st, at: 1)
+        prompt(&st, at: 2)
+        start(&st, at: 3, compact: true)
+        XCTAssertEqual(st.sessionsByID["s1"]?.phase, .running)
+        // Resuming is not compacting: whatever ran before is over.
+        start(&st, at: 4)
+        XCTAssertEqual(st.sessionsByID["s1"]?.phase, .idle)
+    }
+
+    func testCompactingAFinishedSessionLeavesItIdle() {
+        var st = SessionState()
+        start(&st, at: 1)
+        prompt(&st, at: 2)
+        st.apply(.sessionCompleted(.init(sessionID: "s1", summary: "", timestamp: ts(3))))
+        start(&st, at: 4, compact: true)
+        XCTAssertEqual(st.sessionsByID["s1"]?.phase, .idle)
+    }
+
     func testPermissionRequestSetsPhase() {
         var st = SessionState()
         st.apply(.sessionStarted(.init(sessionID: "s1", title: "r", tool: .claudeCode, summary: "", timestamp: ts(1))))

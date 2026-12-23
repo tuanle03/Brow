@@ -27,6 +27,9 @@ struct SessionStarted: Equatable, Codable, Sendable {
     var claudeMetadata: ClaudeSessionMetadata?
     var codexMetadata: CodexSessionMetadata?
     var isRemote: Bool
+    /// `true` when this is a mid-conversation restart (compaction), which must
+    /// not end a turn that is still running.
+    var keepsTurn: Bool?
 
     init(
         sessionID: String,
@@ -39,7 +42,8 @@ struct SessionStarted: Equatable, Codable, Sendable {
         jumpTarget: JumpTarget? = nil,
         claudeMetadata: ClaudeSessionMetadata? = nil,
         codexMetadata: CodexSessionMetadata? = nil,
-        isRemote: Bool = false
+        isRemote: Bool = false,
+        keepsTurn: Bool? = nil
     ) {
         self.sessionID = sessionID
         self.title = title
@@ -52,6 +56,7 @@ struct SessionStarted: Equatable, Codable, Sendable {
         self.claudeMetadata = claudeMetadata
         self.codexMetadata = codexMetadata
         self.isRemote = isRemote
+        self.keepsTurn = keepsTurn
     }
 }
 

@@ -62,9 +62,9 @@ final class AICoreEndToEndTests: XCTestCase {
     func testFullLifecycle_sessionStart_permissionRequest_approve_stop() throws {
         let model = AIAppModel()
 
-        // 1. SessionStart -> session running.
+        // 1. SessionStart -> open, nothing asked yet.
         try drive(Self.sessionStartJSON, into: model)
-        XCTAssertEqual(model.state.sessionsByID[Self.sessionID]?.phase, .running)
+        XCTAssertEqual(model.state.sessionsByID[Self.sessionID]?.phase, .idle)
 
         // 2. PermissionRequest -> waitingForApproval, request stored. This is
         //    the exact ordering `ClaudeCodeBridge`'s `.permissionRequest` case
