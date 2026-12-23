@@ -40,6 +40,13 @@ enum DisplayRegistry {
         return ids.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 }
     }
 
+    /// DisplayLink, AirPlay and Sidecar screens are drawn by software that
+    /// ignores the gamma table.
+    static func isVirtual(_ displayID: CGDirectDisplayID) -> Bool {
+        guard let info = coreDisplayInfo?(displayID)?.takeRetainedValue() as NSDictionary? else { return false }
+        return ["kCGDisplayIsVirtualDevice", "kCGDisplayIsAirPlay"].contains { (info[$0] as? NSNumber)?.boolValue == true }
+    }
+
     static func match(displayIDs: [CGDirectDisplayID]) -> [CGDirectDisplayID: Arm64DDCTransport] {
         guard Arm64DDCTransport.isSupported else { return [:] }
         let candidates = ioregCandidates()

@@ -9,12 +9,14 @@ import AppKit
 import CoreGraphics
 
 extension NSScreen {
+    /// CoreGraphics id. Valid until the display is unplugged.
+    var displayID: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
     /// Returns a persistent UUID for this display
     var displayUUID: String? {
-        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-            return nil
-        }
-        let displayID = CGDirectDisplayID(number.uint32Value)
+        guard let displayID else { return nil }
         guard let uuid = CGDisplayCreateUUIDFromDisplayID(displayID) else {
             return nil
         }

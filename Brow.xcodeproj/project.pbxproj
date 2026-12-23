@@ -201,6 +201,7 @@
 		C7DDB52001DBCD22DBD6425F /* ClaudeCodeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEE90A5FC095E57C34A393C5 /* ClaudeCodeBridge.swift */; };
 		C9A05CDC1880DB5F14DD21F5 /* DisplayKeyBindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ADE8EA7F2644B73648D74FD /* DisplayKeyBindings.swift */; };
 		CC73CFFA07C3F14EE8AB2414 /* AgentTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = F67FDF7FEB2234549801EED9 /* AgentTool.swift */; };
+		CD2091A384F5CFBFBF89B06E /* DimmingOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA9812C76539179D41760CD8 /* DimmingOverlay.swift */; };
 		D26ACCCCB2D3A4BDDC700856 /* AISettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32BA6C5A41A6A419B7511B48 /* AISettingsView.swift */; };
 		D35FE994D92D4D4E9E8A7880 /* ClaudeCodeHookInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9827C1AD5BA0F5A25573640C /* ClaudeCodeHookInstaller.swift */; };
 		D538121168B5C735A0DF143C /* BrowMascot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D14452ED0A9D6795FB34556 /* BrowMascot.swift */; };
@@ -438,6 +439,7 @@
 		9F2213C4CFEB7F11152CE50D /* DDCWriteCoalescerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DDCWriteCoalescerTests.swift; sourceTree = "<group>"; };
 		A1B98AEAABFF650992818676 /* JumpTargetTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JumpTargetTests.swift; sourceTree = "<group>"; };
 		A8C0A60644924EACB99937CB /* CardActionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CardActionTests.swift; sourceTree = "<group>"; };
+		AA9812C76539179D41760CD8 /* DimmingOverlay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DimmingOverlay.swift; sourceTree = "<group>"; };
 		ADC61FA4E3EF8AFFE8A8B94C /* PermissionModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PermissionModels.swift; sourceTree = "<group>"; };
 		AE1050121000000000000001 /* OpenIslandSizingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OpenIslandSizingTests.swift; sourceTree = "<group>"; };
 		AF23C5F02FC9526100654A89 /* AITask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AITask.swift; sourceTree = "<group>"; };
@@ -919,6 +921,7 @@
 				2D37ACBE46042CA897FE17D7 /* AudioOutput.swift */,
 				084A4F9F2B06FF8920B5F8E3 /* DisplayRegistry.swift */,
 				714767A6B10AAEB8E1381EE3 /* DisplayControlCenter.swift */,
+				AA9812C76539179D41760CD8 /* DimmingOverlay.swift */,
 			);
 			name = DisplayControl;
 			path = DisplayControl;
@@ -1500,6 +1503,7 @@
 				B411FC6E66B3947D4E3E7CDE /* DisplayRegistry.swift in Sources */,
 				36A270BF47F35431846EBE6E /* DisplayControlCenter.swift in Sources */,
 				E75CD6DA7290AC2158237DA9 /* TmuxLocator.swift in Sources */,
+				CD2091A384F5CFBFBF89B06E /* DimmingOverlay.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

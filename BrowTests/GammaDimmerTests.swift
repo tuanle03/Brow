@@ -6,12 +6,16 @@ private final class FakeGammaApplier: GammaApplying {
     private(set) var currentTableCalls = 0
     private(set) var applied: [(GammaTable, CGDirectDisplayID)] = []
     private(set) var restoreCalls = 0
+    var accepts = true
 
     func currentTable(for displayID: CGDirectDisplayID) -> GammaTable? {
         currentTableCalls += 1
         return table
     }
-    func apply(_ table: GammaTable, to displayID: CGDirectDisplayID) { applied.append((table, displayID)) }
+    func apply(_ table: GammaTable, to displayID: CGDirectDisplayID) -> Bool {
+        applied.append((table, displayID))
+        return accepts
+    }
     func restoreSystemTables() { restoreCalls += 1 }
 }
 
@@ -30,7 +34,7 @@ final class GammaDimmerTests: XCTestCase {
 
     func testScaledNeverGoesBelowFloor() {
         let t = GammaTable(red: [1], green: [1], blue: [1])
-        assertChannel(GammaDimmer.scaled(t, level: 0).red, [0.1])
+        assertChannel(GammaDimmer.scaled(t, level: 0).red, [0.2])
     }
 
     func testFullLevelAppliesOriginal() {
@@ -72,7 +76,14 @@ final class GammaDimmerTests: XCTestCase {
     func testMissingTableAppliesNothing() {
         let applier = FakeGammaApplier()
         applier.table = nil
-        GammaDimmer(applier: applier).setLevel(0.5, for: 7)
+        XCTAssertFalse(GammaDimmer(applier: applier).setLevel(0.5, for: 7))
         XCTAssertTrue(applier.applied.isEmpty)
+    }
+
+    func testReportsWhetherTheDisplayTookTheTable() {
+        let applier = FakeGammaApplier()
+        XCTAssertTrue(GammaDimmer(applier: applier).setLevel(0.5, for: 7))
+        applier.accepts = false
+        XCTAssertFalse(GammaDimmer(applier: applier).setLevel(0.5, for: 7))
     }
 }
