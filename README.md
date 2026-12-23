@@ -22,9 +22,27 @@ so the install flow requires one extra step (below).
 
 ## Screenshots
 
-![Closed notch](docs/screenshots/closed-notch.png)
-![Music live activity expanded](docs/screenshots/music-live-activity.png)
-![AI approval bubble inside the notch](docs/screenshots/ai-approval.png)
+Music and AI sessions share the closed notch:
+
+![Closed notch with the current song on the left and two running AI sessions on the right](docs/screenshots/closed-notch.jpg)
+
+Displays without a notch get a small capsule, which also shows brightness
+and volume:
+
+![Capsule with a song and two running sessions, and capsule with the brightness of an external display](docs/screenshots/external-display.jpg)
+
+Every Claude Code session at a glance. Click one to open its terminal tab
+or tmux pane:
+
+![List of AI sessions grouped into in progress, just done and idle](docs/screenshots/ai-sessions.jpg)
+
+Answer permission requests without leaving what you are doing:
+
+![Permission request to run git push, with Deny, Allow and Always allow buttons](docs/screenshots/ai-approval.jpg)
+
+Music controls:
+
+![Open notch with album art, progress bar and playback buttons](docs/screenshots/music-live-activity.jpg)
 
 ## Highlights beyond upstream
 
