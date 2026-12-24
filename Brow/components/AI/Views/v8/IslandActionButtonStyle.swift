@@ -4,7 +4,7 @@
 //
 //  Task 2.6: ported from the reference's `IslandActionButtonStyle`
 //  (`IslandPanelView.swift`) onto Brow's own `V6Palette` — same three kinds
-//  (primary/secondary/warning), same disabled-state dimming. Shared by
+//  (primary/secondary/quiet), same disabled-state dimming. Shared by
 //  `ApprovalCardView`, `QuestionCardView`, and `CompletionCardView`.
 //
 
@@ -14,7 +14,8 @@ struct IslandActionButtonStyle: ButtonStyle {
     enum Kind {
         case primary
         case secondary
-        case warning
+        /// Less common choices under the main ones.
+        case quiet
     }
 
     var kind: Kind
@@ -43,8 +44,8 @@ struct IslandActionButtonStyle: ButtonStyle {
 
         switch kind {
         case .primary: return .black.opacity(0.88)
-        case .warning: return .white
-        case .secondary: return V6Palette.paper.opacity(0.78)
+        case .secondary: return V6Palette.paper.opacity(0.88)
+        case .quiet: return V6Palette.paper.opacity(0.7)
         }
     }
 
@@ -53,8 +54,8 @@ struct IslandActionButtonStyle: ButtonStyle {
 
         switch kind {
         case .primary: return V6Palette.paper.opacity(0.86)
-        case .warning: return Color(red: 0.85, green: 0.55, blue: 0.15).opacity(0.42)
         case .secondary: return .white.opacity(0.07)
+        case .quiet: return .clear
         }
     }
 
@@ -64,8 +65,8 @@ struct IslandActionButtonStyle: ButtonStyle {
         let pressedFactor: Double = isPressed ? 0.78 : 1
         switch kind {
         case .primary: return V6Palette.paper.opacity(pressedFactor)
-        case .warning: return Color(red: 0.85, green: 0.55, blue: 0.15).opacity(pressedFactor)
-        case .secondary: return Color.white.opacity(isPressed ? 0.11 : 0.065)
+        case .secondary: return Color.white.opacity(isPressed ? 0.15 : 0.1)
+        case .quiet: return Color.white.opacity(isPressed ? 0.1 : 0.045)
         }
     }
 }

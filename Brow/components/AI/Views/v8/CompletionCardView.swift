@@ -2,21 +2,8 @@
 //  CompletionCardView.swift
 //  Brow
 //
-//  Task 2.6: the notification card for `session.phase == .completed` — the
-//  session summary rendered as markdown, plus an optional reply field.
-//
-//  Native `AttributedString(markdown:)` + `Text`, no `swift-markdown-ui`
-//  dependency: session summaries are short, single-paragraph prose (see
-//  `SessionState`'s `resolvePermission`/`answerQuestion`/completion-event
-//  summaries) — exactly what `AttributedString`'s built-in Markdown parser
-//  handles (bold/italic/code/links), so there's nothing here a
-//  block-level-aware renderer buys over the stdlib parser.
-//
-//  The reply field is a stub: a real send needs a follow-up-prompt
-//  round-trip Brow's hook bridge doesn't expose (Task 2.9 took its safety
-//  valve and left the approval continuation in `ClaudeCodeStore` rather
-//  than moving it). For now `onReply` just receives the typed text and the
-//  field clears — no bridge call yet.
+//  A finished turn: how it ended, Claude's answer, what still runs, and a reply
+//  field where Brow can type into the session's terminal.
 //
 
 import SwiftUI
@@ -24,85 +11,82 @@ import SwiftUI
 struct CompletionCardView: View {
     var session: AgentSession
     var model: AIAppModel = .shared
-    /// Stub hook for the reply field's send action. 2.9 wires this to the
-    /// real continuation-based round-trip; until then it defaults to a
-    /// no-op so the field is harmless to show.
-    var onReply: (String) -> Void = { _ in }
+    /// Returns whether the reply was delivered.
+    var onReply: (String) async -> Bool = { _ in false }
 
-    @State private var replyText = ""
+    @State private var reply = ""
+    @State private var isSending = false
+
+    private var answer: String? {
+        let text = session.claudeMetadata?.lastAssistantMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text?.isEmpty == false ? text : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Done")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(IslandStatus.completed)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 3) {
+                Label(headline, systemImage: session.failure == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(session.failure == nil ? IslandStatus.completed : IslandStatus.waitingForApproval)
+                if let stillRunning {
+                    Text(stillRunning)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(V6Palette.paper.opacity(0.6))
+                        .lineLimit(1)
+                }
             }
 
-            if !session.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(summaryAttributedString)
-                    .font(.system(size: 13))
-                    .foregroundStyle(V6Palette.paper.opacity(0.88))
-                    .fixedSize(horizontal: false, vertical: true)
+            if let answer {
+                AutoHeightScrollView(maxHeight: 280) { MarkdownText(markdown: answer) }
             }
 
-            HStack(spacing: 8) {
-                TextField("Reply…", text: $replyText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(V6Palette.paper)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(V6Palette.paper.opacity(0.06)))
-                    .onSubmit { sendReply() }
-
-                Button("Send") { sendReply() }
-                    .buttonStyle(IslandActionButtonStyle(kind: .primary))
-                    .disabled(replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if TerminalReply.isPossible(for: session.jumpTarget) {
+                HStack(spacing: 8) {
+                    IslandTextField(placeholder: "Reply to Claude", text: $reply, model: model, onSubmit: send)
+                    Button("Send", action: send)
+                        .buttonStyle(IslandActionButtonStyle(kind: .primary))
+                        .disabled(isSending || reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(V6Palette.ink)
     }
 
-    private var summaryAttributedString: AttributedString {
-        (try? AttributedString(markdown: session.summary)) ?? AttributedString(session.summary)
+    private var headline: String {
+        if let failure = session.failure { return failure }
+        guard let time = session.work.lastTurn, time >= 1 else { return String(localized: "Done") }
+        return String(localized: "Done in \(AgentSession.shortDuration(time))")
     }
 
-    private func sendReply() {
-        let trimmed = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        onReply(trimmed)
-        replyText = ""
+    private var stillRunning: String? {
+        guard let first = session.work.commands.first else { return nil }
+        let more = session.work.commands.count - 1
+        return more > 0 ? String(localized: "Still running: \(first) and \(more) more") : String(localized: "Still running: \(first)")
+    }
+
+    private func send() {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending else { return }
+        isSending = true
+        Task {
+            // Kept on failure: the panel says why, and the text can go elsewhere.
+            if await onReply(text) { reply = "" }
+            isSending = false
+        }
     }
 }
 
 // MARK: - Previews
 
-#Preview("CompletionCardView — with summary") {
-    CompletionCardView(
-        session: AgentSession(
-            id: "s1", title: "Brow · feature/open-island-parity", tool: .claudeCode,
-            phase: .completed,
-            summary: "Refactored **AIAppModel** to own `SessionState`, added tests, and fixed a race in `resolvePermission`."
-        ),
-        model: AIAppModel()
-    )
-    .frame(width: 340)
-    .fixedSize(horizontal: false, vertical: true)
-}
-
-#Preview("CompletionCardView — no summary") {
-    CompletionCardView(
-        session: AgentSession(
-            id: "s2", title: "docs-site · main", tool: .codex,
-            phase: .completed,
-            summary: ""
-        ),
-        model: AIAppModel()
-    )
-    .frame(width: 340)
-    .fixedSize(horizontal: false, vertical: true)
+#Preview("Done") {
+    CompletionCardView(session: AgentSession(
+        id: "s1", title: "Brow", tool: .claudeCode, phase: .completed,
+        jumpTarget: JumpTarget(terminalApp: "", workspaceName: "Brow", paneTitle: "", tmuxTarget: "%1", tmuxSocketPath: "/tmp/t"),
+        claudeMetadata: ClaudeSessionMetadata(
+            lastAssistantMessage: "## Fixed\n\nThe race in `resolve` is gone.\n\n- 212 tests pass\n- No API change"
+        )
+    ))
+    .frame(width: 560)
+    .background(V6Palette.ink)
 }

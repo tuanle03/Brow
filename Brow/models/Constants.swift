@@ -160,6 +160,8 @@ extension Defaults.Keys {
     /// jumps back to a terminal. Off by default so the integration stays
     /// silent for users who didn't ask for noise.
     static let aiSoundEffectsEnabled = Key<Bool>("aiSoundEffectsEnabled", default: false)
+    /// How a finished Claude Code turn is announced.
+    static let aiFinishedStyle = Key<FinishedStyle>("aiFinishedStyle", default: .pill)
     /// Optional Lottie animation shown in the closed notch when no music is
     /// playing. Picks from the same `customVisualizers` library; nil = no
     /// idle activity (fall back to existing `BrowFaceAnimation` behavior).

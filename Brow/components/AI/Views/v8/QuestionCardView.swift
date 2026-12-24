@@ -2,21 +2,17 @@
 //  QuestionCardView.swift
 //  Brow
 //
-//  Task 2.6: the notification card for `session.phase == .waitingForAnswer`
-//  — renders each `QuestionPromptItem` (question text + a vertical option
-//  list, `allowsFreeform` options growing a text field), collects answers
-//  into `[String: String]` keyed by the question text, and submits via
-//  `AIAppModel.answer(sessionID:answers:)`. Simplified from the reference's
-//  `StructuredQuestionPromptView` (dropped the standalone global reply
-//  field / hover states — Brow's `PermissionResolution`/`QuestionPrompt`
-//  round-trip only needs the answer map itself).
+//  Claude's own questions: each with its options and room for another answer.
+//  Hands back a map from question text to answer, which is what Claude Code
+//  expects.
 //
 
 import SwiftUI
 
 struct QuestionCardView: View {
-    var session: AgentSession
+    var prompt: QuestionPrompt
     var model: AIAppModel = .shared
+    var onAnswer: ([String: String]) -> Void
 
     /// Selected option IDs, keyed by question index. A `Set` so
     /// `multiSelect` questions can hold more than one; single-select
@@ -25,12 +21,11 @@ struct QuestionCardView: View {
     /// Freeform text, keyed by `"<questionIndex>-<optionID>"`.
     @State private var freeformTexts: [String: String] = [:]
 
-    private var prompt: QuestionPrompt? { session.questionPrompt }
-    private var questions: [QuestionPromptItem] { prompt?.questions ?? [] }
+    private var questions: [QuestionPromptItem] { prompt.questions }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(prompt?.title.isEmpty == false ? prompt!.title : "Question")
+            Text(prompt.title.isEmpty ? "Question" : prompt.title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(IslandStatus.waitingForAnswer)
                 .fixedSize(horizontal: false, vertical: true)
@@ -45,7 +40,6 @@ struct QuestionCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(V6Palette.ink)
     }
 
     // MARK: - Per-question row
@@ -80,7 +74,7 @@ struct QuestionCardView: View {
     /// True when this is the only question and its text matches the card's
     /// title, so the title above already conveys it.
     private func isRedundantWithTitle(_ question: QuestionPromptItem) -> Bool {
-        questions.count == 1 && prompt?.title == question.question
+        questions.count == 1 && prompt.title == question.question
     }
 
     // MARK: - Option row
@@ -102,8 +96,8 @@ struct QuestionCardView: View {
                         if !option.description.isEmpty {
                             Text(option.description)
                                 .font(.system(size: 10.5))
-                                .foregroundStyle(V6Palette.paper.opacity(0.42))
-                                .lineLimit(1)
+                                .foregroundStyle(V6Palette.paper.opacity(0.6))
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
 
@@ -122,11 +116,11 @@ struct QuestionCardView: View {
             .buttonStyle(.plain)
 
             if option.allowsFreeform, isSelected {
-                TextField("Type your answer", text: freeformBinding(index: index, option: option))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                IslandTextField(
+                    placeholder: "Type your answer", text: freeformBinding(index: index, option: option),
+                    model: model, onSubmit: { if canSubmit { submit() } }
+                )
+                .padding([.horizontal, .bottom], 6)
             }
         }
         .background(
@@ -183,40 +177,30 @@ struct QuestionCardView: View {
             answers[question.question] = values.joined(separator: ", ")
         }
 
-        // Mirror first (moves the session out of `.waitingForAnswer` so the
-        // bridge's post-resolution `actionableStateResolved` no-ops), then
-        // resolve the live hook continuation with an `allow` carrying the
-        // answers as `updatedInput` — the same dual-wire as ApprovalCardView.
-        model.answer(sessionID: session.id, answers: answers)
-        ClaudeCodeStore.shared.answerQuestion(sessionID: session.id, answers: answers)
+        onAnswer(answers)
     }
 }
 
 // MARK: - Previews
 
-#Preview("QuestionCardView — single question") {
+#Preview {
     QuestionCardView(
-        session: AgentSession(
-            id: "s1", title: "Brow · main", tool: .claudeCode,
-            phase: .waitingForAnswer,
-            summary: "Which package manager should I use?",
-            questionPrompt: QuestionPrompt(
-                title: "Which package manager?",
-                questions: [
-                    QuestionPromptItem(
-                        question: "Which package manager should I use?",
-                        header: "Answer needed",
-                        options: [
-                            QuestionOption(label: "npm", description: "Node's default"),
-                            QuestionOption(label: "pnpm", description: "Faster, disk-efficient"),
-                            QuestionOption(label: "Other", allowsFreeform: true),
-                        ]
-                    ),
-                ]
-            )
+        prompt: QuestionPrompt(
+            title: "Which package manager?",
+            questions: [
+                QuestionPromptItem(
+                    question: "Which package manager should I use?",
+                    header: "Answer needed",
+                    options: [
+                        QuestionOption(label: "npm", description: "Node's default"),
+                        QuestionOption(label: "pnpm", description: "Faster, disk-efficient"),
+                        QuestionOption(label: "Other", allowsFreeform: true),
+                    ]
+                ),
+            ]
         ),
-        model: AIAppModel()
+        onAnswer: { _ in }
     )
-    .frame(width: 340)
-    .fixedSize(horizontal: false, vertical: true)
+    .frame(width: 560)
+    .background(V6Palette.ink)
 }

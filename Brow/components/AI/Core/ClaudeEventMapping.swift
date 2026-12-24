@@ -1,31 +1,21 @@
 import Foundation
 
-/// Bridges Brow's existing Claude Code hook decode layer
-/// (`ClaudeCodeEvent.swift`) into the `AgentEvent`s the pure `SessionState`
-/// reducer (Task 1.5) consumes. This is the adapter boundary: unlike the
-/// reducer, it may read the wall clock, but it does no I/O and has no side
-/// effects — the store's queueing/continuation/toast logic (Task 1.7) stays
-/// in `ClaudeCodeStore`.
+/// Turns decoded Claude Code hook events into the `AgentEvent`s the pure
+/// `SessionState` reducer consumes. No I/O and no side effects; the waiting hook
+/// connections stay in `ClaudeCodeStore`.
 ///
-/// Brow's actual `ClaudeCodeEvent` cases (`sessionStart`, `sessionEnd`,
-/// `userPromptSubmit`, `permissionRequest`, `notification`, `stop`,
-/// `unknown`) are narrower than the generic PreToolUse/PostToolUse/
-/// AskUserQuestion hook set the task template describes — Brow's hook
-/// script only posts those seven, and `AskUserQuestion` arrives as a
-/// `PermissionRequest` whose `tool_name == "AskUserQuestion"` (see
-/// `ClaudeCodeStore.handlePermissionRequest`), not as its own hook. The
-/// mapping below follows Brow's *actual* wire shape rather than the
-/// template's generic one.
+/// `AskUserQuestion` has no hook of its own: it arrives as a `PermissionRequest`
+/// for a tool of that name.
 enum ClaudeEventMapping {
     /// Maps one decoded Claude Code hook event to zero or more `AgentEvent`s.
-    /// Returns `[]` for hook events with no `AgentEvent` equivalent
-    /// (`notification`, `unknown`) — Brow currently only surfaces those as
-    /// ephemeral toasts, which have no session-state representation.
+    /// Returns `[]` for the ones that say nothing about a session's state.
+    /// `askID` names the request in case the event is one.
     static func mapClaudeEvent(
         _ payload: ClaudeCodeIncomingEvent,
-        context: AgentBridgeEnvelope.HookRuntimeContextDTO?
+        context: AgentBridgeEnvelope.HookRuntimeContextDTO?,
+        askID: String = UUID().uuidString
     ) -> [AgentEvent] {
-        let events = sessionEvents(payload, context: context)
+        let events = sessionEvents(payload, context: context, askID: askID)
         guard let location = jumpTargetEvent(payload, context: context) else { return events }
         return events + [location]
     }
@@ -44,7 +34,9 @@ enum ClaudeEventMapping {
         case .userPromptSubmit(let p):  (sessionID, cwd) = (p.sessionID, p.cwd)
         case .permissionRequest(let p): (sessionID, cwd) = (p.sessionID, p.projectDirectory ?? p.cwd)
         case .stop(let p):              (sessionID, cwd) = (p.sessionID, p.projectDirectory ?? p.cwd)
-        case .sessionStart, .sessionEnd, .notification, .unknown: return nil
+        case .toolStarted(let p):       (sessionID, cwd) = (p.sessionID, p.cwd)
+        case .sessionStart, .sessionEnd, .notification, .toolFinished, .subagentStarted, .subagentStopped,
+             .stopFailed, .interrupted, .unknown: return nil
         }
         guard let sessionID, let context, let target = JumpTarget(context: context, cwd: cwd) else { return nil }
         return .jumpTargetUpdated(JumpTargetUpdated(
@@ -54,7 +46,8 @@ enum ClaudeEventMapping {
 
     private static func sessionEvents(
         _ payload: ClaudeCodeIncomingEvent,
-        context: AgentBridgeEnvelope.HookRuntimeContextDTO?
+        context: AgentBridgeEnvelope.HookRuntimeContextDTO?,
+        askID: String
     ) -> [AgentEvent] {
         let timestamp = payload.receivedAt
 
@@ -119,15 +112,18 @@ enum ClaudeEventMapping {
             // shape (see the enum doc comment above) — route it to
             // `questionAsked` instead of `permissionRequested`.
             if p.toolName == "AskUserQuestion",
-               let prompt = buildQuestionPrompt(toolInput: p.toolInput, toolUseID: p.toolUseID) {
-                let asked = QuestionAsked(sessionID: sessionID, prompt: prompt, timestamp: timestamp)
+               let prompt = buildQuestionPrompt(id: askID, toolInput: p.toolInput, toolUseID: p.toolUseID) {
+                let asked = QuestionAsked(
+                    sessionID: sessionID, prompt: prompt, timestamp: timestamp, agentID: p.agentID
+                )
                 return [.questionAsked(asked)]
             }
             let requested = PermissionRequested(
                 sessionID: sessionID,
-                request: buildPermissionRequest(p),
+                request: buildPermissionRequest(p, id: askID),
                 timestamp: timestamp,
-                title: titleFromCwd(p.projectDirectory ?? p.cwd)
+                title: titleFromCwd(p.projectDirectory ?? p.cwd),
+                agentID: p.agentID
             )
             return [.permissionRequested(requested)]
 
@@ -139,16 +135,114 @@ enum ClaudeEventMapping {
 
         case .stop(let p):
             guard let sessionID = p.sessionID else { return [] }
+            let background = (p.backgroundTasks ?? []).filter { $0.status == "running" }
+            let agents = background.filter(\.isAgent)
             let completed = SessionCompleted(
                 sessionID: sessionID,
-                summary: "Claude finished responding.",
+                summary: agents.isEmpty
+                    ? "Claude finished responding."
+                    : "Waiting for \(agents.count) agent\(agents.count == 1 ? "" : "s")",
                 timestamp: timestamp,
-                lastAssistantMessage: p.lastAssistantMessage
+                lastAssistantMessage: p.lastAssistantMessage,
+                runningAgents: agents.map { .init(id: $0.id, name: $0.name) },
+                // A command may be a dev server that never ends, so it does not
+                // keep the session from being done.
+                runningCommands: background.filter { !$0.isAgent }.map(\.name)
             )
             return [.sessionCompleted(completed)]
 
+        case .stopFailed(let p):
+            guard let sessionID = p.sessionID else { return [] }
+            let reason = failureText(p.error)
+            return [.sessionCompleted(SessionCompleted(
+                sessionID: sessionID, summary: reason, timestamp: timestamp,
+                lastAssistantMessage: p.lastAssistantMessage ?? p.errorDetails, failure: reason
+            ))]
+
+        case .interrupted(let p):
+            guard let sessionID = p.sessionID, p.agentID == nil else { return [] }
+            return [.sessionCompleted(SessionCompleted(
+                sessionID: sessionID, summary: "Interrupted.", timestamp: timestamp, isInterrupt: true
+            ))]
+
+        case .toolStarted(let p):
+            // The request for these two follows at once and says more.
+            guard let sessionID = p.sessionID, !["AskUserQuestion", "ExitPlanMode"].contains(p.toolName) else { return [] }
+            return [.workUpdated(WorkUpdated(
+                sessionID: sessionID,
+                change: .toolStarted(
+                    activity: activityDescription(toolName: p.toolName, toolInput: p.toolInput ?? [:]),
+                    agentID: p.agentID, agentName: p.agentType
+                ),
+                timestamp: timestamp,
+                title: titleFromCwd(p.cwd)
+            ))]
+
+        case .toolFinished(let p):
+            // A subagent keeps a list of its own, which would mix with this one.
+            guard let sessionID = p.sessionID, p.agentID == nil, let change = taskChange(p) else { return [] }
+            return [.workUpdated(WorkUpdated(sessionID: sessionID, change: change, timestamp: timestamp))]
+
+        case .subagentStarted(let p):
+            guard let sessionID = p.sessionID, let agentID = p.agentID else { return [] }
+            return [.workUpdated(WorkUpdated(
+                sessionID: sessionID, change: .agentStarted(id: agentID, name: p.agentType ?? "Agent"), timestamp: timestamp
+            ))]
+
+        case .subagentStopped(let p):
+            guard let sessionID = p.sessionID, let agentID = p.agentID else { return [] }
+            return [.workUpdated(WorkUpdated(
+                sessionID: sessionID, change: .agentStopped(id: agentID), timestamp: timestamp
+            ))]
+
         case .unknown:
             return []
+        }
+    }
+
+    // MARK: - Tasks
+
+    /// Claude keeps its to-do list with ordinary tool calls.
+    private static func taskChange(_ p: ToolUsePayload) -> LiveWork.Change? {
+        func text(_ value: AnyJSON?) -> String? {
+            switch value {
+            case .string, .int: value?.asDisplayString
+            default: nil
+            }
+        }
+        switch p.toolName {
+        case "TaskCreate":
+            guard case let .object(response)? = p.toolResponse, case let .object(task)? = response["task"],
+                  let id = text(task["id"]), let subject = text(task["subject"]) else { return nil }
+            return .taskCreated(id: id, subject: subject)
+        case "TaskUpdate":
+            guard let id = text(p.toolInput?["taskId"]), let status = text(p.toolInput?["status"]) else { return nil }
+            return .taskChanged(id: id, status: .init(rawValue: status))
+        case "TodoWrite":
+            guard case let .array(todos)? = p.toolInput?["todos"] else { return nil }
+            return .tasksReplaced(todos.enumerated().compactMap { index, todo in
+                guard case let .object(todo) = todo, let subject = text(todo["content"]) else { return nil }
+                return .init(
+                    id: "\(index)", subject: subject,
+                    status: text(todo["status"]).flatMap(LiveWork.WorkItem.Status.init) ?? .pending
+                )
+            })
+        default:
+            return nil
+        }
+    }
+
+    // MARK: - StopFailure
+
+    private static func failureText(_ error: String?) -> String {
+        switch error {
+        case "rate_limit": "Usage limit reached"
+        case "overloaded", "server_error": "Claude's servers had a problem"
+        case "authentication_failed", "oauth_org_not_allowed": "Claude Code is signed out"
+        case "billing_error": "Billing problem"
+        case "max_output_tokens": "The answer got too long"
+        case "model_not_found": "The model isn't available"
+        default: "Stopped by an error"
         }
     }
 
@@ -179,11 +273,10 @@ enum ClaudeEventMapping {
 
     // MARK: - PermissionRequest
 
-    private static func buildPermissionRequest(_ p: PermissionRequestPayload) -> PermissionRequest {
+    private static func buildPermissionRequest(_ p: PermissionRequestPayload, id: String) -> PermissionRequest {
         let toolName = p.toolName
         let title = toolName == "ExitPlanMode" ? "Exit plan mode" : "Allow \(toolName)"
         let path = affectedPath(toolInput: p.toolInput, cwd: p.projectDirectory ?? p.cwd)
-        let id = p.toolUseID ?? "\(p.sessionID ?? "unknown")-\(toolName)"
         return PermissionRequest(
             id: id,
             title: title,
@@ -192,26 +285,10 @@ enum ClaudeEventMapping {
             toolName: toolName,
             toolInput: p.toolInput,
             toolUseID: p.toolUseID,
-            suggestedUpdates: (p.permissionSuggestions ?? []).compactMap(mapSuggestion)
+            suggestions: p.permissionSuggestions ?? []
         )
     }
 
-    /// Ported from Open Island's `permissionRequestSummary`
-    /// (ClaudeHooks.swift:913-933), trimmed to what Brow's
-    /// `PermissionRequestPayload` actually carries (no `notificationPreview`
-    /// — Brow's PermissionRequest hook body has no message field). Prefers a
-    /// tool-specific activity description — duplicated in miniature from
-    /// `ClaudeCodeStore.formatToolActivity` rather than calling it directly:
-    /// that method lives on `@MainActor final class ClaudeCodeStore`, so
-    /// calling it from this non-isolated pure mapper would force
-    /// `mapClaudeEvent` onto the main actor too. Small, pure, worth
-    /// duplicating rather than refactoring the store in this task.
-    ///
-    /// Unlisted tools fall through to a full sentence ("Claude Code wants
-    /// to run NotebookEdit.") rather than `activityDescription`'s bare
-    /// tool-name fallback — the two callers of `specificActivity` want
-    /// different unmatched-tool fallbacks, so this calls the nil-returning
-    /// core directly instead of going through `activityDescription`.
     private static func permissionSummary(toolName: String, toolInput: [String: AnyJSON]?) -> String {
         if toolName == "ExitPlanMode" {
             return "Claude wants to exit plan mode and start implementation."
@@ -222,20 +299,18 @@ enum ClaudeEventMapping {
         return "\(AgentTool.claudeCode.displayName) wants to run \(toolName)."
     }
 
-    /// The activity-chip flavor: falls back to the bare tool name for
-    /// unmatched tools (matching `ClaudeCodeStore.formatToolActivity`).
-    /// Not `private` (unlike its sibling `specificActivity`) so
-    /// `ClaudeEventMappingTests` can assert this fallback directly —
-    /// `permissionSummary`'s different fallback is covered indirectly via
-    /// `mapClaudeEvent`, but there's no such public path to this one yet.
+    /// What a tool call is about to do, short enough for a row.
     static func activityDescription(toolName: String, toolInput: [String: AnyJSON]) -> String {
-        specificActivity(toolName: toolName, toolInput: toolInput) ?? toolName
+        if toolName == "Bash", let purpose = toolInput["description"]?.asDisplayString, !purpose.isEmpty {
+            return short(purpose, max: 64)
+        }
+        if let activity = specificActivity(toolName: toolName, toolInput: toolInput) { return activity }
+        // mcp__<server>__<tool>
+        let parts = toolName.components(separatedBy: "__")
+        return parts.count >= 3 && parts[0] == "mcp" ? "\(parts[1]): \(parts[2...].joined(separator: " "))" : toolName
     }
 
-    /// Miniature duplicate of `ClaudeCodeStore.formatToolActivity` — see the
-    /// doc comment on `permissionSummary` for why this isn't a shared call.
-    /// `nil` for unmatched tools; callers (`activityDescription`,
-    /// `permissionSummary`) each pick their own fallback.
+    /// Nil for tools without a description of their own.
     private static func specificActivity(toolName: String, toolInput: [String: AnyJSON]) -> String? {
         func basename(_ path: String) -> String {
             let last = (path as NSString).lastPathComponent
@@ -259,9 +334,11 @@ enum ClaudeEventMapping {
             return toolInput["url"].map { "Fetching \(short($0.asDisplayString, max: 40))" } ?? "Fetching"
         case "WebSearch":
             return toolInput["query"].map { "Searching the web for \(short($0.asDisplayString, max: 36))" } ?? "Searching the web"
-        case "TodoWrite":
-            return "Updating todos"
-        case "Task":
+        case "TodoWrite", "TaskCreate", "TaskUpdate":
+            return "Updating its task list"
+        case "Skill":
+            return toolInput["skill"].map { "Using the \($0.asDisplayString) skill" } ?? "Using a skill"
+        case "Task", "Agent":
             return toolInput["description"].map { "Subagent: \(short($0.asDisplayString, max: 40))" } ?? "Running subagent"
         default:
             return nil
@@ -282,37 +359,15 @@ enum ClaudeEventMapping {
         return String(s.prefix(max - 1)) + "…"
     }
 
-    /// Maps one of Claude Code's `permission_suggestions` entries
-    /// (Brow's `PermissionSuggestion`, decoded from the hook's raw JSON)
-    /// into the typed `ClaudePermissionUpdate` the approval UI/round-trip
-    /// expects. Unrecognized `type`/`mode` values are dropped rather than
-    /// guessed.
-    private static func mapSuggestion(_ s: PermissionSuggestion) -> ClaudePermissionUpdate? {
-        let destination = ClaudePermissionUpdateDestination(rawValue: s.destination ?? "session") ?? .session
-        switch s.type {
-        case "addRules":
-            let rules = (s.rules ?? []).map {
-                ClaudePermissionRuleValue(toolName: $0.toolName ?? "", ruleContent: $0.ruleContent)
-            }
-            let behavior = ClaudePermissionBehavior(rawValue: s.behavior ?? "allow") ?? .allow
-            return .addRules(destination: destination, rules: rules, behavior: behavior)
-        case "setMode":
-            guard let mode = s.mode, let parsedMode = ClaudePermissionMode(rawValue: mode) else { return nil }
-            return .setMode(destination: destination, mode: parsedMode)
-        default:
-            return nil
-        }
-    }
-
     // MARK: - AskUserQuestion → QuestionPrompt
 
     /// Ported from Open Island's `questionPrompt` (ClaudeHooks.swift:822-878),
-    /// widened to also accept the simpler `{ question: "..." }` shape
-    /// Brow's `ClaudeCodeStore.parseAskUserQuestion` already tolerated.
+    /// widened to also accept the simpler `{ question: "..." }` shape.
     /// Appends a synthetic freeform "Other" option per question, matching
     /// the reference (ClaudeHooks.swift:854-857) and Claude Code's own CLI
     /// behavior (the model is told not to add one; the client does).
     private static func buildQuestionPrompt(
+        id: String,
         toolInput: [String: AnyJSON]?,
         toolUseID: String?
     ) -> QuestionPrompt? {
@@ -325,7 +380,7 @@ enum ClaudeEventMapping {
                 header: text,
                 options: [QuestionOption(label: "Other", description: "", allowsFreeform: true)]
             )
-            return QuestionPrompt(title: text, questions: [item], toolUseID: toolUseID)
+            return QuestionPrompt(id: id, title: text, questions: [item], toolUseID: toolUseID)
         }
 
         // Structured shape: questions: [{ question, header, options, multiSelect }]
@@ -361,6 +416,6 @@ enum ClaudeEventMapping {
 
         guard !items.isEmpty else { return nil }
         let title = items.count == 1 ? items[0].question : "Claude has \(items.count) questions for you."
-        return QuestionPrompt(title: title, questions: items, toolUseID: toolUseID)
+        return QuestionPrompt(id: id, title: title, questions: items, toolUseID: toolUseID)
     }
 }

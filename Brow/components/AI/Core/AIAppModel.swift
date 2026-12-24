@@ -1,28 +1,30 @@
 import Foundation
 import Observation
 
-/// What the closed pill shows. `sessionID` (not the whole `AgentSession`)
-/// keeps this `Equatable` trivially — callers look the session back up in
-/// `AIAppModel.state.sessionsByID` to render it.
+/// What the closed pill shows.
 enum ClosedPillContent: Hashable {
     /// A session needs the user. The only content that takes the whole pill.
     case attention(sessionID: String)
-    /// Music on the left, AI on the right. At least one of them is there.
-    case lanes(music: Bool, runningSessions: Int)
+    /// Something just ended. Takes the pill for a few seconds.
+    case finished(FinishedPeek)
+    /// Music on the left, running sessions and activities on the right. At least
+    /// one of them is there.
+    case lanes(music: Bool, running: Int)
     case mascot
     case empty
 }
 
-/// The `@Observable` owner of the ported `SessionState` reducer.
-///
-/// ADDITIVE, non-destructive by design (Task 1.7): this runs as a pure state
-/// mirror in *parallel* with `ClaudeCodeStore`, which keeps owning the live
-/// approval queue, the `withCheckedContinuation` HTTP-response registry, and
-/// the current UI — none of that moves here yet. `ingest`/`approve`/`answer`
-/// below only fold into `state` via `SessionState`'s reducer; they have no
-/// side effects (no HTTP responses, no continuation resolution). The atomic
-/// switchover — UI reads `AIAppModel`, the continuation registry moves here,
-/// `ClaudeCodeStore` becomes a thin shim — is Task 1.8, not this one.
+struct FinishedPeek: Hashable {
+    /// Nil for an activity of another program.
+    var sessionID: String?
+    var title: String
+    var detail: String
+    var failed = false
+}
+
+/// The `@Observable` owner of the `SessionState` reducer: what the UI shows about
+/// the sessions. The hook connections that wait for an answer are held by
+/// `ClaudeCodeStore`; both know a request by the same id.
 @MainActor
 @Observable
 final class AIAppModel {
@@ -39,10 +41,6 @@ final class AIAppModel {
         for event in events {
             state.apply(event)
         }
-        // ponytail: trivial eviction so dismissedCompletions can't grow
-        // unbounded — drop entries for sessions the reducer no longer
-        // tracks. Upgrade to a size cap if sessionsByID itself ever grows
-        // unbounded (it doesn't today; see removeInvisibleSessions).
         dismissedCompletions = dismissedCompletions.filter { state.sessionsByID[$0.key] != nil }
     }
 
@@ -54,19 +52,41 @@ final class AIAppModel {
         state.sessionsByID[sessionID] = session
     }
 
-    /// Updates the reducer only. Does NOT complete any bridge HTTP
-    /// continuation — `ClaudeCodeStore` still owns that registry until Task
-    /// 1.8's switchover.
-    func approve(sessionID: String, _ resolution: PermissionResolution) {
-        state.resolvePermission(sessionID: sessionID, resolution, at: Date())
+    // MARK: - Requests
+
+    /// Sessions that need the user, the one that waits longest first. New requests
+    /// join at the end, so what is on screen stays there until it is settled.
+    var waitingSessions: [AgentSession] {
+        state.sessionsByID.values
+            .filter { $0.isVisibleInIsland && $0.phase.requiresAttention }
+            .sorted { ($0.asks.first?.askedAt ?? $0.updatedAt) < ($1.asks.first?.askedAt ?? $1.updatedAt) }
     }
 
-    /// Updates the reducer only. Does NOT complete any bridge HTTP
-    /// continuation — `ClaudeCodeStore` still owns that registry until Task
-    /// 1.8's switchover.
-    func answer(sessionID: String, answers: [String: String]) {
-        state.answerQuestion(sessionID: sessionID, answers: answers, at: Date())
+    /// Requests waiting in all sessions.
+    var waitingCount: Int {
+        waitingSessions.reduce(0) { $0 + max(1, $1.asks.count) }
     }
+
+    // MARK: - Activities of other programs
+
+    var activities = ActivityList()
+
+    /// Drops what nobody reports on any more. Called before each use of the list
+    /// that follows from an event, so no timer is needed.
+    func apply(_ update: ActivityUpdate, now: Date = Date()) -> ActivityList.Outcome {
+        activities.apply(update, now: now)
+    }
+
+    /// What the island can say about the only thing running, if it is only one.
+    var onlyRunning: (title: String, progress: String?)? {
+        let sessions = runningSessions, others = activities.running
+        guard sessions.count + others.count == 1 else { return nil }
+        if let session = sessions.first { return (session.spotlightWorkspaceName, session.progressCount) }
+        return others.first.map { ($0.title, $0.progress.map { "\(Int(($0 * 100).rounded()))%" }) }
+    }
+
+    /// Text is being typed into the panel, which must not close under it.
+    var isDrafting = false
 
     // MARK: - Notice
 
@@ -84,19 +104,14 @@ final class AIAppModel {
         }
     }
 
-    // MARK: - Task 2.9: completion-card driver
+    // MARK: - Finished turns
 
-    /// Session id → the `updatedAt` at which its completion card was last
-    /// dismissed. A session re-completing with a newer `updatedAt` shows its
-    /// card again — matching the old per-`Stop` toast, which fired a fresh
-    /// notification on every completion of the same session.
+    /// Session id → the `updatedAt` of the finished turn the user has seen. A
+    /// later turn of the same session shows its card again.
     private(set) var dismissedCompletions: [String: Date] = [:]
 
-    /// The session whose completion card should show right now: the
-    /// most-recently-completed visible session that isn't stale and whose
-    /// latest completion hasn't been dismissed. Replaces the old coupling to
-    /// `ClaudeCodeStore.transientNotification`'s `.stopped` toast. `now` is a
-    /// parameter (not read internally) to stay wall-clock-free/testable.
+    /// The session whose finished turn the panel opens with: the latest one the
+    /// user has not seen yet, unless it is old.
     func completionCardSession(now: Date) -> AgentSession? {
         state.sessionsByID.values
             .filter { $0.isVisibleInIsland && $0.phase == .completed }
@@ -108,23 +123,9 @@ final class AIAppModel {
             .max(by: { $0.updatedAt < $1.updatedAt })
     }
 
-    /// Marks this session's current completion as seen so its card stops
-    /// showing (called by the auto-dismiss timer or a manual dismiss).
-    /// Idempotent; a later completion with a newer `updatedAt` re-shows.
+    /// Marks the session's finished turn as seen.
     func dismissCompletion(_ session: AgentSession) {
         dismissedCompletions[session.id] = session.updatedAt
-    }
-
-    /// Task 2.2: the closed-pill glyph's mode, aggregated over sessions
-    /// visible in the island (`AgentSession.isVisibleInIsland`). Pure —
-    /// reads only `state`. Precedence: a session needing approval/answer
-    /// always wins (`.waiting`); otherwise any actively running session
-    /// wins (`.running`); otherwise `.idle`.
-    var islandClosedMode: UnifiedBarsGlyph.Mode {
-        let visible = state.sessionsByID.values.filter(\.isVisibleInIsland)
-        if visible.contains(where: { $0.phase.requiresAttention }) { return .waiting }
-        if visible.contains(where: { $0.phase == .running }) { return .running }
-        return .idle
     }
 
     /// Visible sessions with a turn in progress, most recently updated first.
@@ -134,32 +135,17 @@ final class AIAppModel {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// Pure precedence resolver for the closed pill (Task 2.4). Takes
-    /// music/mascot availability as parameters instead of reading
-    /// `MusicManager`/`Defaults` directly, so this stays unit-testable
-    /// without AppKit or user defaults.
-    ///
-    /// Precedence, highest first:
-    /// 1. Any visible session (`isVisibleInIsland`) whose phase
-    ///    `requiresAttention` → `.attention`. Always wins, even over a
-    ///    currently-playing song — a permission/question prompt must never
-    ///    hide behind the music visualizer. Tiebreak when more than one
-    ///    session needs attention: the most recently updated one
-    ///    (`updatedAt` desc) — the thing that just fired.
-    /// 2. Else, `musicPlaying` or any visible session actively `.running`
-    ///    → `.lanes`: they share the pill, neither hides the other.
-    /// 3. Else, `mascotEnabled` → `.mascot`.
-    /// 4. Else → `.empty`.
-    func closedPillContent(musicPlaying: Bool, mascotEnabled: Bool) -> ClosedPillContent {
-        let visible = state.sessionsByID.values.filter(\.isVisibleInIsland)
-
-        if let mostRecent = visible
-            .filter(\.phase.requiresAttention)
-            .max(by: { $0.updatedAt < $1.updatedAt }) {
-            return .attention(sessionID: mostRecent.id)
+    /// What the closed pill shows, most pressing first: a request, a turn that
+    /// just ended, music and running sessions side by side, the mascot. Music and
+    /// mascot come as parameters so this stays testable without user defaults.
+    func closedPillContent(musicPlaying: Bool, mascotEnabled: Bool, finished: FinishedPeek? = nil) -> ClosedPillContent {
+        if let waiting = waitingSessions.first { return .attention(sessionID: waiting.id) }
+        // A session that is at work again is not finished.
+        if let finished, finished.sessionID.map({ state.sessionsByID[$0]?.phase == .completed }) ?? true {
+            return .finished(finished)
         }
-        let running = runningSessions.count
-        if musicPlaying || running > 0 { return .lanes(music: musicPlaying, runningSessions: running) }
+        let running = runningSessions.count + activities.running.count
+        if musicPlaying || running > 0 { return .lanes(music: musicPlaying, running: running) }
         if mascotEnabled { return .mascot }
         return .empty
     }
@@ -205,10 +191,6 @@ final class AIAppModel {
 
         if session.phase.requiresAttention {
             score += 10_000
-        }
-
-        if session.currentToolName?.isEmpty == false {
-            score += 6_000
         }
 
         if session.jumpTarget != nil {

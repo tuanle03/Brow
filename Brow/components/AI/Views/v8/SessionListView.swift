@@ -22,7 +22,6 @@ struct SessionListView: View {
             // The event that triggered a redraw can be newer than the last tick.
             list(now: max(context.date, Date()))
         }
-        .background(V6Palette.ink)
     }
 
     // No inner ScrollView: the surrounding `AutoHeightScrollView`
@@ -35,7 +34,14 @@ struct SessionListView: View {
         let showsAgent = Set(sections.flatMap { $0.sessions.map(\.tool) }).count > 1
 
         return VStack(alignment: .leading, spacing: 0) {
-            if sections.isEmpty {
+            if !model.activities.items.isEmpty {
+                sectionHeader(String(localized: "Activities"), count: model.activities.items.count)
+                    .padding(.top, 4)
+                ForEach(model.activities.items) { activity in
+                    ActivityRowView(activity: activity, now: now) { model.activities.remove(activity.id) }
+                }
+            }
+            if sections.isEmpty, model.activities.items.isEmpty {
                 Text("No Claude Code session is open.")
                     .font(.system(size: 12))
                     .foregroundStyle(V6Palette.paper.opacity(0.6))
@@ -43,8 +49,8 @@ struct SessionListView: View {
                     .padding(.vertical, 14)
             }
             ForEach(sections) { section in
-                sectionHeader(section)
-                    .padding(.top, section.id == sections.first?.id ? 4 : 12)
+                sectionHeader(section.title, count: section.sessions.count)
+                    .padding(.top, section.id == sections.first?.id && model.activities.items.isEmpty ? 4 : 12)
                 ForEach(section.sessions) { session in
                     SessionRowView(session: session, now: now, showsAgent: showsAgent, onJump: onJump)
                 }
@@ -54,11 +60,11 @@ struct SessionListView: View {
         .padding(.bottom, 6)
     }
 
-    private func sectionHeader(_ section: IslandSessionSection) -> some View {
+    private func sectionHeader(_ title: String, count: Int) -> some View {
         HStack(spacing: 6) {
-            Text(section.title)
+            Text(title)
                 .fontWeight(.semibold)
-            Text("\(section.sessions.count)")
+            Text("\(count)")
                 .monospacedDigit()
                 .opacity(0.75)
         }

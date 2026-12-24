@@ -121,8 +121,11 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     /// persisted so the closed-island's right-slot grid can keep a stable
     /// display order regardless of how the panel list is sorted.
     var firstSeenAt: Date
-    var permissionRequest: PermissionRequest?
-    var questionPrompt: QuestionPrompt?
+    /// What the user has to answer, oldest first. Only the first is on screen.
+    var asks: [PendingAsk]
+    var work = LiveWork()
+    /// Why the last turn broke off. Nil when it ended normally.
+    var failure: String?
     var jumpTarget: JumpTarget?
     var claudeMetadata: ClaudeSessionMetadata?
     var codexMetadata: CodexSessionMetadata?
@@ -181,8 +184,9 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         self.summary = summary
         self.updatedAt = updatedAt
         self.firstSeenAt = firstSeenAt ?? updatedAt
-        self.permissionRequest = permissionRequest
-        self.questionPrompt = questionPrompt
+        self.asks = [permissionRequest.map(PendingAsk.Content.permission), questionPrompt.map(PendingAsk.Content.question)]
+            .compactMap { $0 }
+            .map { PendingAsk(content: $0, askedAt: updatedAt) }
         self.jumpTarget = jumpTarget
         self.claudeMetadata = claudeMetadata
         self.codexMetadata = codexMetadata
@@ -195,6 +199,16 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
 }
 
 extension AgentSession {
+    /// The request on screen, if it is one for permission.
+    var permissionRequest: PermissionRequest? {
+        if case let .permission(request)? = asks.first?.content { request } else { nil }
+    }
+
+    /// The question on screen, if it is one.
+    var questionPrompt: QuestionPrompt? {
+        if case let .question(prompt)? = asks.first?.content { prompt } else { nil }
+    }
+
     /// Visibility rule for the island UI, ported verbatim from the
     /// reference (minus the Codex.app branch — not applicable, see the
     /// type doc comment above): demo sessions are always visible; a phase

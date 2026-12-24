@@ -89,12 +89,15 @@ struct PermissionRequested: Equatable, Codable, Sendable {
     var request: PermissionRequest
     var timestamp: Date
     var title: String?
+    /// The subagent that asks, nil for the main agent.
+    var agentID: String?
 
-    init(sessionID: String, request: PermissionRequest, timestamp: Date, title: String? = nil) {
+    init(sessionID: String, request: PermissionRequest, timestamp: Date, title: String? = nil, agentID: String? = nil) {
         self.sessionID = sessionID
         self.request = request
         self.timestamp = timestamp
         self.title = title
+        self.agentID = agentID
     }
 }
 
@@ -103,11 +106,14 @@ struct QuestionAsked: Equatable, Codable, Sendable {
     var sessionID: String
     var prompt: QuestionPrompt
     var timestamp: Date
+    /// The subagent that asks, nil for the main agent.
+    var agentID: String?
 
-    init(sessionID: String, prompt: QuestionPrompt, timestamp: Date) {
+    init(sessionID: String, prompt: QuestionPrompt, timestamp: Date, agentID: String? = nil) {
         self.sessionID = sessionID
         self.prompt = prompt
         self.timestamp = timestamp
+        self.agentID = agentID
     }
 }
 
@@ -123,6 +129,12 @@ struct SessionCompleted: Equatable, Codable, Sendable {
     /// running and waiting for the next user prompt.
     var isSessionEnd: Bool?
     var lastAssistantMessage: String?
+    /// Why the turn broke off, when an API error or a limit ended it.
+    var failure: String?
+    /// Subagents that go on after this turn. The session is not done until they are.
+    var runningAgents: [LiveWork.RunningAgent]?
+    /// Background commands that go on after this turn.
+    var runningCommands: [String]?
 
     init(
         sessionID: String,
@@ -130,7 +142,10 @@ struct SessionCompleted: Equatable, Codable, Sendable {
         timestamp: Date,
         isInterrupt: Bool? = nil,
         isSessionEnd: Bool? = nil,
-        lastAssistantMessage: String? = nil
+        lastAssistantMessage: String? = nil,
+        failure: String? = nil,
+        runningAgents: [LiveWork.RunningAgent]? = nil,
+        runningCommands: [String]? = nil
     ) {
         self.sessionID = sessionID
         self.summary = summary
@@ -138,6 +153,9 @@ struct SessionCompleted: Equatable, Codable, Sendable {
         self.isInterrupt = isInterrupt
         self.isSessionEnd = isSessionEnd
         self.lastAssistantMessage = lastAssistantMessage
+        self.failure = failure
+        self.runningAgents = runningAgents
+        self.runningCommands = runningCommands
     }
 }
 
@@ -179,16 +197,35 @@ struct SessionMetadataUpdated: Equatable, Codable, Sendable {
     }
 }
 
-/// Payload for `AgentEvent.actionableStateResolved`. Direct port, no trim.
+/// Payload for `AgentEvent.actionableStateResolved`.
 struct ActionableStateResolved: Equatable, Codable, Sendable {
     var sessionID: String
     var summary: String
     var timestamp: Date
+    /// The request that was answered. Nil settles all of them.
+    var askID: String?
 
-    init(sessionID: String, summary: String, timestamp: Date) {
+    init(sessionID: String, summary: String, timestamp: Date, askID: String? = nil) {
         self.sessionID = sessionID
         self.summary = summary
         self.timestamp = timestamp
+        self.askID = askID
+    }
+}
+
+/// Payload for `AgentEvent.workUpdated`: a tool, subagent or task report.
+struct WorkUpdated: Equatable, Codable, Sendable {
+    var sessionID: String
+    var change: LiveWork.Change
+    var timestamp: Date
+    /// Project name, to backfill a session whose start was missed.
+    var title: String?
+
+    init(sessionID: String, change: LiveWork.Change, timestamp: Date, title: String? = nil) {
+        self.sessionID = sessionID
+        self.change = change
+        self.timestamp = timestamp
+        self.title = title
     }
 }
 
@@ -212,6 +249,7 @@ enum AgentEvent: Equatable, Codable, Sendable {
     case jumpTargetUpdated(JumpTargetUpdated)
     case sessionMetadataUpdated(SessionMetadataUpdated)
     case actionableStateResolved(ActionableStateResolved)
+    case workUpdated(WorkUpdated)
 
     private enum CodingKeys: String, CodingKey {
         case type
@@ -223,6 +261,7 @@ enum AgentEvent: Equatable, Codable, Sendable {
         case jumpTargetUpdated
         case sessionMetadataUpdated
         case actionableStateResolved
+        case workUpdated
     }
 
     private enum EventType: String, Codable {
@@ -234,6 +273,7 @@ enum AgentEvent: Equatable, Codable, Sendable {
         case jumpTargetUpdated
         case sessionMetadataUpdated
         case actionableStateResolved
+        case workUpdated
     }
 
     init(from decoder: any Decoder) throws {
@@ -261,6 +301,8 @@ enum AgentEvent: Equatable, Codable, Sendable {
             self = .actionableStateResolved(
                 try container.decode(ActionableStateResolved.self, forKey: .actionableStateResolved)
             )
+        case .workUpdated:
+            self = .workUpdated(try container.decode(WorkUpdated.self, forKey: .workUpdated))
         }
     }
 
@@ -292,6 +334,9 @@ enum AgentEvent: Equatable, Codable, Sendable {
         case let .actionableStateResolved(payload):
             try container.encode(EventType.actionableStateResolved, forKey: .type)
             try container.encode(payload, forKey: .actionableStateResolved)
+        case let .workUpdated(payload):
+            try container.encode(EventType.workUpdated, forKey: .type)
+            try container.encode(payload, forKey: .workUpdated)
         }
     }
 }

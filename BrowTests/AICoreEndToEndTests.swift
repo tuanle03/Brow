@@ -8,10 +8,7 @@ import XCTest
 /// case ingests after its blocking store `await` returns — asserting the
 /// full session lifecycle a real bridge run would produce (Task 1.8).
 /// Complements `ClaudeEventMappingTests` (mapping only) and `AIAppModelTests`
-/// (model only, hand-built `AgentEvent`s, exercises `approve`/`resolvePermission`
-/// — a different reducer path from the one the bridge actually drives) —
-/// this is the only place all three layers, on the bridge's real path, are
-/// driven together, JSON in.
+/// (model only): here all three layers are driven together, JSON in.
 @MainActor
 final class AICoreEndToEndTests: XCTestCase {
     private static let sessionID = "sess-e2e-1"
@@ -78,10 +75,7 @@ final class AICoreEndToEndTests: XCTestCase {
 
         // 3. Resolution -> request cleared, back to running. This ingests
         //    the exact same event `ClaudeCodeBridge`'s post-`await` code
-        //    constructs (ClaudeCodeBridge.swift:203-209) — not
-        //    `AIAppModel.approve`/`SessionState.resolvePermission`, which is
-        //    a different reducer path (used by the notch's own approve
-        //    action, not by the bridge). `Date()` here is guaranteed >= the
+        //    constructs. `Date()` here is guaranteed >= the
         //    PermissionRequest event's timestamp (also `Date()`, captured
         //    earlier in step 2) since real time only moves forward, so it
         //    clears `SessionState.apply`'s `.actionableStateResolved`

@@ -29,8 +29,10 @@ struct V8ClosedPill: View {
     /// caller. Kept as a parameter (not an `AIAppModel` dependency) so this
     /// view stays a pure renderer.
     var attentionSession: AgentSession?
-    /// How many visible sessions currently need attention. Shown when > 1.
+    /// How many requests are waiting. Shown when > 1.
     var attentionCount: Int = 1
+    /// How far the only running session or activity is: "3/7", "40%".
+    var progress: String?
 
     /// By the time `.mascot` is shown nothing is running or waiting, so the
     /// only thing left is a brief `.approved`/`.denied` flash right after a
@@ -45,8 +47,13 @@ struct V8ClosedPill: View {
     /// marquee; glyphs only need 24pt. Both lanes are always equal so the
     /// reserved gap stays centered on the cutout.
     private var laneWidth: CGFloat {
-        if case .lanes(music: true, _) = content { return 74 }
-        return 44
+        switch content {
+        case .lanes(music: true, _): 74
+        case .finished: 92
+        // Five digits and more, such as "11/14", need the wider lane.
+        case .lanes where (progress?.count ?? 0) > 3: 62
+        default: 44
+        }
     }
 
     var body: some View {
@@ -73,6 +80,8 @@ struct V8ClosedPill: View {
                 ClosedAlbumArt(namespace: albumArtNamespace)
                 ClosedSongMarquee(width: laneWidth - 28)
             }
+        case let .finished(peek):
+            FinishedMark(failed: peek.failed)
         case .mascot:
             BrowMascot(state: mascotState, size: 20)
         case .lanes, .empty:
@@ -84,11 +93,17 @@ struct V8ClosedPill: View {
     private var right: some View {
         switch content {
         case .attention where attentionCount > 1:
-            count(attentionCount)
+            label("\(attentionCount)")
+        case let .finished(peek):
+            Text(peek.title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(V6Palette.paper)
+                .lineLimit(1)
+                .accessibilityLabel("\(peek.title) \(peek.detail)")
         case let .lanes(_, running) where running > 0:
             HStack(spacing: 4) {
                 UnifiedBarsGlyph(mode: .running, tint: IslandStatus.running)
-                count(running)
+                label(progress ?? "\(running)")
             }
         case .lanes:
             ClosedSpectrum()
@@ -97,10 +112,24 @@ struct V8ClosedPill: View {
         }
     }
 
-    private func count(_ number: Int) -> some View {
-        Text("\(number)")
+    private func label(_ text: String) -> some View {
+        Text(text)
             .font(.system(size: 11, weight: .bold, design: .monospaced))
             .foregroundStyle(V6Palette.paper.opacity(0.85))
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// The sign of a turn or activity that just ended, shared with `CapsulePill`.
+struct FinishedMark: View {
+    var failed: Bool
+
+    var body: some View {
+        Image(systemName: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(failed ? IslandStatus.waitingForApproval : IslandStatus.completed)
+            .accessibilityHidden(true)
     }
 }
 
@@ -126,8 +155,9 @@ private struct ClosedSongMarquee: View {
     @Previewable @Namespace var namespace
     VStack(spacing: 12) {
         ForEach(
-            [ClosedPillContent.attention(sessionID: "s1"), .lanes(music: true, runningSessions: 2),
-             .lanes(music: true, runningSessions: 0), .lanes(music: false, runningSessions: 1), .mascot, .empty],
+            [ClosedPillContent.attention(sessionID: "s1"), .lanes(music: true, running: 2),
+             .lanes(music: true, running: 0), .lanes(music: false, running: 1),
+             .finished(FinishedPeek(title: "shop", detail: "is done")), .mascot, .empty],
             id: \.self
         ) { content in
             V8ClosedPill(content: content, albumArtNamespace: namespace, attentionCount: 2, height: 32, notchWidth: 200)

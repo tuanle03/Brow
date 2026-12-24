@@ -2,12 +2,11 @@ import Foundation
 import Network
 import Combine
 
-/// The bridge that listens for Claude Code hook events on localhost. The MVP
-/// only ingests events and republishes them; later PRs add the approval queue,
-/// hook installation, and the response path that lets users actually allow /
-/// deny tool calls from the notch.
+/// Listens on localhost for Claude Code hook events (`POST /event`) and for
+/// activities other programs want to show (`POST /activity`).
 ///
-/// Server is bound to 127.0.0.1 only — never reachable off the machine.
+/// Bound to 127.0.0.1, so nothing off this machine reaches it. A web page open in
+/// the user's browser could, which is why requests a browser makes are refused.
 @MainActor
 final class ClaudeCodeBridge: ObservableObject {
     static let shared = ClaudeCodeBridge()
@@ -20,15 +19,16 @@ final class ClaudeCodeBridge: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var lastEvent: ClaudeCodeIncomingEvent?
     @Published private(set) var totalEventsSeen: Int = 0
-    /// Runtime context (terminal app, tty, cwd) from the most recently
-    /// ingested envelope. Later tasks use this to enrich events; storing it
-    /// here keeps this task's scope to parsing + routing only.
-    private(set) var lastContext: AgentBridgeEnvelope.HookRuntimeContextDTO?
 
     private var listener: NWListener?
     private var connections: [NWConnection] = []
 
-    private init() {}
+    private let port: UInt16
+
+    /// Tests use a port of their own, next to a running Brow.
+    init(port: UInt16 = ClaudeCodeBridge.port) {
+        self.port = port
+    }
 
     func start() {
         guard listener == nil else { return }
@@ -38,7 +38,7 @@ final class ClaudeCodeBridge: ObservableObject {
             params.allowLocalEndpointReuse = true
             params.requiredLocalEndpoint = NWEndpoint.hostPort(
                 host: .ipv4(.loopback),
-                port: NWEndpoint.Port(rawValue: Self.port)!
+                port: NWEndpoint.Port(rawValue: port)!
             )
             let listener = try NWListener(using: params)
             self.listener = listener
@@ -96,10 +96,8 @@ final class ClaudeCodeBridge: ObservableObject {
         connection.start(queue: .global(qos: .userInitiated))
     }
 
-    /// Naive HTTP/1.1 reader. The hook script we ship will be a tiny POSIX
-    /// shell script, so the request shape is fixed: small JSON body, no
-    /// keep-alive, no chunked encoding. Adequate for MVP — replace with a
-    /// proper parser if we ever accept third-party clients.
+    /// Minimal HTTP/1.1 reader: one request with a `Content-Length` body per
+    /// connection, no keep-alive, no chunked encoding.
     private nonisolated func receive(on connection: NWConnection, buffer: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
             guard let self else { return }
@@ -113,7 +111,7 @@ final class ClaudeCodeBridge: ObservableObject {
 
             if let request = HTTPRequest.tryParse(accumulated) {
                 Task { @MainActor in
-                    let response = await self.handle(request: request)
+                    let response = await self.handle(request: request, on: connection)
                     let bytes = response.serialize()
                     connection.send(content: bytes, completion: .contentProcessed { _ in
                         connection.cancel()
@@ -130,6 +128,14 @@ final class ClaudeCodeBridge: ObservableObject {
         }
     }
 
+    /// Calls `onClose` if the other side goes away before it got its answer. The
+    /// request is complete, so anything that can still arrive is the end.
+    private nonisolated func watchForClose(_ connection: NWConnection, onClose: @escaping @MainActor () -> Void) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
+            if isComplete || error != nil { Task { @MainActor in onClose() } }
+        }
+    }
+
     /// Reads the file off the main actor. The result comes back after the event
     /// itself was folded in, because every branch of `handle` does that before
     /// it first suspends.
@@ -141,97 +147,37 @@ final class ClaudeCodeBridge: ObservableObject {
         }
     }
 
-    /// Routes the request based on path. For now `POST /event` is the only
-    /// endpoint Brow honours; everything else gets a 404.
-    private func handle(request: HTTPRequest) async -> HTTPResponse {
+    private func handle(request: HTTPRequest, on connection: NWConnection) async -> HTTPResponse {
+        guard request.isFromLocalProgram else { return .forbidden }
         switch (request.method, request.path) {
         case ("POST", "/event"):
             guard let envelope = try? AgentBridgeEnvelope.decode(request.body) else {
                 return .badRequest("Could not parse event JSON")
             }
-            lastContext = envelope.context
-
-            switch envelope.source {
-            case "claude":
-                break
-            default:
+            guard envelope.source == "claude" else {
                 NSLog("ClaudeCodeBridge: unhandled source: \(envelope.source)")
                 return .ok(jsonBody: "{}")
             }
-
             guard let payloadData = try? JSONSerialization.data(withJSONObject: envelope.payloadJSON),
                   let parsed = ClaudeCodeIncomingEvent.decode(from: payloadData) else {
                 return .badRequest("Could not parse event JSON")
             }
-            ingest(parsed)
-
-            // ADDITIVE mirror (Task 1.7): fold the same event into the new
-            // `AIAppModel`/`SessionState` reducer alongside the existing
-            // `ClaudeCodeStore` calls below. Pure state mirror only — no
-            // side effects, doesn't touch the store's approval queue or
-            // continuation registry. `handle` already runs on the main
-            // actor (see `receive`'s `Task { @MainActor in ... }`), so no
-            // extra hop is needed to reach `@MainActor AIAppModel`.
-            let mirroredEvents = ClaudeEventMapping.mapClaudeEvent(parsed, context: envelope.context)
-            refreshTitle(for: parsed)
-
-            switch parsed.event {
-            case .sessionStart(let payload):
-                ClaudeCodeStore.shared.recordSessionStart(payload)
-                AIAppModel.shared.ingest(mirroredEvents)
-                return .ok(jsonBody: "{}")
-            case .sessionEnd(let payload):
-                ClaudeCodeStore.shared.recordSessionEnd(payload)
-                AIAppModel.shared.ingest(mirroredEvents)
-                return .ok(jsonBody: "{}")
-            case .userPromptSubmit(let payload):
-                ClaudeCodeStore.shared.recordUserPrompt(payload)
-                AIAppModel.shared.ingest(mirroredEvents)
-                return .ok(jsonBody: "{}")
-            case .permissionRequest(let payload):
-                // Task 1.8 fix: ingest the mirrored `.permissionRequested`
-                // event BEFORE the blocking store call (not after, as Task
-                // 1.7 left it), so `AIAppModel` shows `.waitingForApproval`
-                // live while the user is actually deciding, not only once
-                // the decision has already been made.
-                AIAppModel.shared.ingest(mirroredEvents)
-                // Suspends until the user decides in the notch, a saved
-                // rule matches, or the store's 55s timeout fires.
-                let body = await ClaudeCodeStore.shared.handlePermissionRequest(payload, rawJSON: parsed.rawJSON)
-                // Reflect the resolution in the mirror so it leaves
-                // `.waitingForApproval` once the store has decided.
-                // `handlePermissionRequest` returns only the serialized
-                // hook-response body (String), not an `ApprovalDecision`
-                // value — recovering allow/deny from that string to call
-                // `AIAppModel.shared.approve(sessionID:_:)` would mean
-                // parsing the store's hook JSON back out (fragile: `.ask`
-                // serializes to `"{}"` with no decision key at all), and
-                // the store is out of scope to change here. `.actionableStateResolved`
-                // is the reducer's decision-agnostic exit from
-                // `.waitingForApproval`/`.waitingForAnswer` back to
-                // `.running`, so use that instead — it needs only the
-                // session id, which we already have.
-                if let sessionID = payload.sessionID {
-                    AIAppModel.shared.ingest([
-                        .actionableStateResolved(ActionableStateResolved(
-                            sessionID: sessionID,
-                            summary: "Permission resolved.",
-                            timestamp: Date()
-                        ))
-                    ])
-                }
-                return .ok(jsonBody: body)
-            case .notification(let payload):
-                ClaudeCodeStore.shared.recordNotification(payload)
-                AIAppModel.shared.ingest(mirroredEvents)
-                return .ok(jsonBody: "{}")
-            case .stop(let payload):
-                ClaudeCodeStore.shared.recordStop(payload)
-                AIAppModel.shared.ingest(mirroredEvents)
-                return .ok(jsonBody: "{}")
-            case .unknown:
-                return .ok(jsonBody: "{}")
+            lastEvent = parsed
+            totalEventsSeen += 1
+            return .ok(jsonBody: await handle(event: parsed, context: envelope.context, on: connection))
+        case ("POST", "/activity"):
+            guard let update = try? JSONDecoder().decode(ActivityUpdate.self, from: request.body) else {
+                return .badRequest("Could not parse activity JSON")
             }
+            switch AIAppModel.shared.apply(update) {
+            case .refused:
+                return .badRequest("An activity needs an id and a title")
+            case let .finished(activity):
+                AttentionCenter.shared.activityFinished(activity)
+            case .updated:
+                break
+            }
+            return .ok(jsonBody: "{}")
         case ("GET", "/healthz"):
             return .ok(jsonBody: #"{"ok":true}"#)
         default:
@@ -239,9 +185,64 @@ final class ClaudeCodeBridge: ObservableObject {
         }
     }
 
-    private func ingest(_ event: ClaudeCodeIncomingEvent) {
-        lastEvent = event
-        totalEventsSeen += 1
+    /// Folds the event into the session list and returns the hook's output. For a
+    /// permission request that takes until the request is settled.
+    private func handle(
+        event: ClaudeCodeIncomingEvent,
+        context: AgentBridgeEnvelope.HookRuntimeContextDTO?,
+        on connection: NWConnection
+    ) async -> String {
+        let store = ClaudeCodeStore.shared
+        let model = AIAppModel.shared
+
+        if case let .permissionRequest(payload) = event.event {
+            // A saved rule answers without the request ever showing up.
+            guard store.savedDecision(for: payload) == nil else {
+                return await store.handlePermissionRequest(payload, rawJSON: event.rawJSON)
+            }
+            let id = UUID()
+            model.ingest(ClaudeEventMapping.mapClaudeEvent(event, context: context, askID: id.uuidString))
+            refreshTitle(for: event)
+            watchForClose(connection) { store.withdraw(id) }
+            let output = await store.handlePermissionRequest(payload, rawJSON: event.rawJSON, id: id)
+            if let sessionID = payload.sessionID {
+                model.ingest([.actionableStateResolved(ActionableStateResolved(
+                    sessionID: sessionID, summary: "Working", timestamp: Date(), askID: id.uuidString
+                ))])
+            }
+            return output
+        }
+
+        model.ingest(ClaudeEventMapping.mapClaudeEvent(event, context: context))
+        switch event.event {
+        case .sessionStart:
+            refreshTitle(for: event)
+        case let .userPromptSubmit(payload):
+            refreshTitle(for: event)
+            store.withdrawAll(sessionID: payload.sessionID, agentID: nil)
+        case let .toolFinished(call):
+            store.withdraw(finished: call)
+        case let .subagentStopped(payload):
+            if let agentID = payload.agentID { store.withdrawAll(sessionID: payload.sessionID, agentID: agentID) }
+        case let .stop(payload):
+            refreshTitle(for: event)
+            turnEnded(payload.sessionID)
+        case let .stopFailed(payload):
+            turnEnded(payload.sessionID)
+        case let .interrupted(payload) where payload.agentID == nil:
+            store.withdrawAll(sessionID: payload.sessionID, agentID: nil)
+        case let .sessionEnd(payload):
+            store.withdrawAll(sessionID: payload.sessionID)
+        case .notification, .toolStarted, .subagentStarted, .interrupted, .permissionRequest, .unknown:
+            break
+        }
+        return "{}"
+    }
+
+    private func turnEnded(_ sessionID: String?) {
+        guard let sessionID else { return }
+        ClaudeCodeStore.shared.withdrawAll(sessionID: sessionID, agentID: nil)
+        AttentionCenter.shared.turnFinished(sessionID)
     }
 }
 
@@ -282,11 +283,21 @@ struct AgentBridgeEnvelope {
 
 // MARK: - HTTP support (minimal, internal)
 
-private struct HTTPRequest {
+struct HTTPRequest {
     let method: String
     let path: String
+    /// Names in lower case.
     let headers: [String: String]
     let body: Data
+
+    /// False for anything a browser sends on behalf of a page. Every browser adds
+    /// `Sec-Fetch-*` or `Origin` to such a request, and a page that points its own
+    /// domain at 127.0.0.1 is given away by the `Host`.
+    var isFromLocalProgram: Bool {
+        guard !headers.keys.contains(where: { $0 == "origin" || $0.hasPrefix("sec-fetch-") }) else { return false }
+        guard let host = headers["host"] else { return true }
+        return ["127.0.0.1", "localhost"].contains(host.split(separator: ":").first.map(String.init) ?? "")
+    }
 
     static func tryParse(_ data: Data) -> HTTPRequest? {
         // Locate end of headers (CRLF CRLF)
@@ -338,6 +349,9 @@ private struct HTTPResponse {
         HTTPResponse(status: 400, reason: "Bad Request",
                      bodyData: Data(message.utf8),
                      contentType: "text/plain")
+    }
+    static var forbidden: HTTPResponse {
+        HTTPResponse(status: 403, reason: "Forbidden", bodyData: Data("forbidden".utf8), contentType: "text/plain")
     }
     static var notFound: HTTPResponse {
         HTTPResponse(status: 404, reason: "Not Found",

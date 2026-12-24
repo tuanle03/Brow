@@ -2,144 +2,138 @@
 //  ApprovalCardView.swift
 //  Brow
 //
-//  Task 2.6: the notification card for `session.phase == .waitingForApproval`
-//  — a command/target preview over three buttons (Deny / Allow once /
-//  Always allow <tool>), ported from the reference's `approvalActionBody`
-//  onto Brow's own palette + `PermissionResolution`. Buttons call
-//  `AIAppModel.approve(sessionID:_:)` directly; the reducer
-//  (`SessionState.resolvePermission`) clears `permissionRequest` and moves
-//  the session back to `.running` — no HTTP continuation yet (that's 2.9).
-//
-//  `alwaysAllowResolution(toolName:)` is pulled out as a static, pure
-//  function (not inlined in the button action) specifically so
-//  `CardActionTests` can assert its shape without going through SwiftUI.
-//
-//  Task 2.7: buttons ALSO resolve the matching `ClaudeCodeStore.pending`
-//  entry (looked up by `session.id`, which is the literal Claude session
-//  id `PendingApproval.sessionID` carries — see `ClaudeEventMapping`) via
-//  `ClaudeCodeStore.decide(_:as:)`, the exact method `AIApproveSection`
-//  (the old card, via `AITaskRegistry.decide`) and the global keyboard
-//  shortcuts (`decideHead`) already round-trip through. That store still
-//  owns the live `withCheckedContinuation` registry until Task 2.9, so
-//  this is what actually completes the bridge's HTTP response back to
-//  Claude Code — `model.approve` only keeps the `AIAppModel` mirror in
-//  sync, it has no side effect on its own.
+//  A permission request: everything it would do, and the answers to it. Each
+//  answer names the request on this card, so a request that arrives or goes away
+//  meanwhile cannot get it by mistake.
 //
 
+import KeyboardShortcuts
 import SwiftUI
 
 struct ApprovalCardView: View {
-    var session: AgentSession
+    var request: PermissionRequest
+    /// The subagent that asks, if it is one.
+    var agentName: String?
     var model: AIAppModel = .shared
+    var onDecide: (ApprovalDecision) -> Void
 
-    private var request: PermissionRequest? { session.permissionRequest }
+    @State private var message = ""
+    @State private var showsMessage = false
+
+    private var isPlan: Bool { request.toolName == "ExitPlanMode" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Wants permission")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(IslandStatus.waitingForApproval)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(request?.summary ?? session.summary)
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(V6Palette.paper.opacity(0.82))
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if let path = request?.affectedPath, !path.isEmpty {
-                    Text(path)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(V6Palette.paper.opacity(0.42))
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(IslandStatus.waitingForApproval)
+                    .lineLimit(1)
+                if let agentName {
+                    Text(agentName)
+                        .font(.system(size: 11))
+                        .foregroundStyle(V6Palette.paper.opacity(0.55))
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(V6Palette.paper.opacity(0.06)))
+
+            RequestPreviewView(preview: RequestPreview(request), maxHeight: isPlan ? 320 : 230)
+
+            if isPlan || showsMessage {
+                IslandTextField(
+                    placeholder: isPlan ? "What should change? (optional)" : "What should Claude do instead?",
+                    text: $message, model: model, onSubmit: deny
+                )
+            }
 
             HStack(spacing: 8) {
-                Button(request?.secondaryActionTitle ?? "Deny") {
-                    model.approve(sessionID: session.id, .deny())
-                    Self.resolveInStore(sessionID: session.id, as: .deny)
-                }
-                .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
-
-                Button(request?.primaryActionTitle ?? "Allow once") {
-                    model.approve(sessionID: session.id, .allowOnce())
-                    Self.resolveInStore(sessionID: session.id, as: .allow)
-                }
-                .buttonStyle(IslandActionButtonStyle(kind: .warning, expands: true))
-
-                if let toolName = request?.toolName {
-                    Button("Always allow \(toolName)") {
-                        model.approve(sessionID: session.id, Self.alwaysAllowResolution(toolName: toolName))
-                        Self.resolveInStore(sessionID: session.id, as: .allowAlways)
+                Button(isPlan ? "Keep planning" : "Deny", action: deny)
+                    .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
+                    .shortcutHint(.aiApprovalDeny)
+                if !isPlan {
+                    Button { showsMessage.toggle() } label: {
+                        Image(systemName: "text.bubble")
                     }
+                    .buttonStyle(IslandActionButtonStyle(kind: .secondary))
+                    .help("Deny and tell Claude what to do instead")
+                    .accessibilityLabel("Write what Claude should do instead")
+                }
+                Button(isPlan ? "Approve plan" : "Allow once") { onDecide(.allow) }
                     .buttonStyle(IslandActionButtonStyle(kind: .primary, expands: true))
+                    .shortcutHint(.aiApprovalAllow)
+            }
+
+            if !request.suggestions.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(request.suggestions.prefix(3)) { suggestion in
+                        Button(suggestion.displayLabel) { onDecide(.allowWith(suggestion)) }
+                            .buttonStyle(IslandActionButtonStyle(kind: .quiet, expands: true))
+                            .help(suggestion.displayLabel)
+                    }
                 }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(V6Palette.ink)
     }
 
-    /// The "Always allow <tool>" resolution: a session-scoped `addRules`
-    /// permission update wrapped in `.allowOnce(updatedPermissions:)`,
-    /// matching the reference's button action exactly (`destination: .session,
-    /// behavior: .allow`, one rule for the tool name, no rule content — a
-    /// blanket allow for that tool, not scoped to one path/command).
-    static func alwaysAllowResolution(toolName: String) -> PermissionResolution {
-        let rule = ClaudePermissionRuleValue(toolName: toolName)
-        let update = ClaudePermissionUpdate.addRules(destination: .session, rules: [rule], behavior: .allow)
-        return .allowOnce(updatedPermissions: [update])
+    private var title: String {
+        let file = request.toolInput?["file_path"].map { ($0.asDisplayString as NSString).lastPathComponent }
+        switch request.toolName {
+        case "Bash": return String(localized: "Wants to run a command")
+        case "Edit", "MultiEdit": return String(localized: "Wants to edit \(file ?? "a file")")
+        case "Write": return String(localized: "Wants to write \(file ?? "a file")")
+        case "Read": return String(localized: "Wants to read \(file ?? "a file")")
+        case "WebFetch": return String(localized: "Wants to open a page")
+        case "ExitPlanMode": return String(localized: "Has a plan for you to review")
+        case let tool?: return String(localized: "Wants to use \(ClaudeEventMapping.activityDescription(toolName: tool, toolInput: [:]))")
+        case nil: return String(localized: "Wants permission")
+        }
     }
 
-    /// Completes the real bridge round-trip. Looks up the live
-    /// `PendingApproval` for this session (FIFO queue, keyed by a `UUID`
-    /// distinct from `AgentSession.id`) and resolves it via the same
-    /// `ClaudeCodeStore.decide(_:as:)` the old card and the keyboard
-    /// shortcuts use. A no-op if the entry is already gone (e.g. resolved
-    /// via a shortcut a moment earlier) — safe to call unconditionally.
-    private static func resolveInStore(sessionID: String, as decision: ApprovalDecision) {
-        guard let approvalID = ClaudeCodeStore.shared.pending.first(where: { $0.sessionID == sessionID })?.id
-        else { return }
-        ClaudeCodeStore.shared.decide(approvalID, as: decision)
+    private func deny() {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        onDecide(.deny(message: text.isEmpty ? nil : text))
+    }
+}
+
+private extension View {
+    /// Shows the shortcut the user has set for a button, if any.
+    func shortcutHint(_ name: KeyboardShortcuts.Name) -> some View {
+        help(KeyboardShortcuts.getShortcut(for: name)?.description ?? "")
     }
 }
 
 // MARK: - Previews
 
-#Preview("ApprovalCardView — with tool name") {
+#Preview("Command") {
     ApprovalCardView(
-        session: AgentSession(
-            id: "s1", title: "Brow · feature/open-island-parity", tool: .claudeCode,
-            phase: .waitingForApproval,
-            summary: "Wants to run rm -rf build/",
-            permissionRequest: PermissionRequest(
-                id: "p1", title: "Run command", summary: "rm -rf build/", affectedPath: "build/",
-                toolName: "Bash"
-            )
+        request: PermissionRequest(
+            id: "p1", title: "", summary: "", affectedPath: "", toolName: "Bash",
+            toolInput: ["command": .string("rm -rf build/ && swift build"), "description": .string("Clean build")],
+            suggestions: [PermissionSuggestion(
+                type: "addRules", destination: "localSettings", behavior: "allow",
+                rules: [.init(toolName: "Bash", ruleContent: "swift build:*")], mode: nil
+            )]
         ),
-        model: AIAppModel()
+        onDecide: { _ in }
     )
-    .frame(width: 340)
-    .fixedSize(horizontal: false, vertical: true)
+    .frame(width: 560)
+    .background(V6Palette.ink)
 }
 
-#Preview("ApprovalCardView — no tool name (no Always-allow button)") {
+#Preview("Edit") {
     ApprovalCardView(
-        session: AgentSession(
-            id: "s2", title: "docs-site · main", tool: .codex,
-            phase: .waitingForApproval,
-            summary: "Wants to edit README.md",
-            permissionRequest: PermissionRequest(
-                id: "p2", title: "Edit file", summary: "Edit README.md", affectedPath: "README.md"
-            )
+        request: PermissionRequest(
+            id: "p2", title: "", summary: "", affectedPath: "", toolName: "Edit",
+            toolInput: [
+                "file_path": .string("/repo/Sources/Auth.swift"),
+                "old_string": .string("let ttl = 60\nreturn token"), "new_string": .string("let ttl = 3_600\nreturn token"),
+            ]
         ),
-        model: AIAppModel()
+        agentName: "Explore",
+        onDecide: { _ in }
     )
-    .frame(width: 340)
-    .fixedSize(horizontal: false, vertical: true)
+    .frame(width: 560)
+    .background(V6Palette.ink)
 }

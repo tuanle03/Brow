@@ -1,16 +1,8 @@
 import Defaults
 import SwiftUI
 
-/// Debug + control surface for the AI Sessions feature.
-/// - Section 1: bridge status (start/stop/restart, event counter)
-/// - Section 2: Claude Code hook installer (writes ~/.brow/hooks + edits
-///   ~/.claude/settings.json), with sibling-hook warning if Masko or other
-///   tools already own the same hook point.
-/// - Section 3: panel preferences (sound effects on/off).
-/// - Section 4: last received event payload, for end-to-end smoke testing.
-///
-/// Future PRs reorganise this once the notch UI lands — for now the panel
-/// stays diagnostic-flavoured.
+/// Settings of the AI tab: the connection to Claude Code, what may interrupt the
+/// user, what was asked and answered, saved rules, and the `brow` command.
 struct AISettingsView: View {
     @ObservedObject private var bridge = ClaudeCodeBridge.shared
     @ObservedObject private var store = ClaudeCodeStore.shared
@@ -18,14 +10,16 @@ struct AISettingsView: View {
     @State private var installState: ClaudeCodeHookInstaller.InstallationState = .notInstalled
     @State private var hookError: String?
     @Default(.aiSoundEffectsEnabled) private var soundEffectsEnabled
+    @Default(.aiFinishedStyle) private var finishedStyle
 
     var body: some View {
         Form {
-            bridgeSection
             hooksSection
             preferencesSection
-            queueSection
             rulesSection
+            requestsSection
+            commandSection
+            bridgeSection
             lastEventSection
         }
         .formStyle(.grouped)
@@ -37,6 +31,11 @@ struct AISettingsView: View {
     @ViewBuilder
     private var preferencesSection: some View {
         Section {
+            Picker("When Claude finishes", selection: $finishedStyle) {
+                Text("Show it in the closed island").tag(FinishedStyle.pill)
+                Text("Open the panel").tag(FinishedStyle.panel)
+                Text("Do nothing").tag(FinishedStyle.off)
+            }
             Toggle("Play sound effects", isOn: $soundEffectsEnabled)
                 .toggleStyle(.switch)
                 .onChange(of: soundEffectsEnabled) { _, newValue in
@@ -45,9 +44,9 @@ struct AISettingsView: View {
                     if newValue { AISoundEffects.play(.notification) }
                 }
         } header: {
-            Text("Panel preferences")
+            Text("Notifications")
         } footer: {
-            Text("Plays a short macOS system sound when a permission request arrives, a notification toast pops, or a row is clicked.")
+            Text("A request opens the panel on the display you are using. Nothing is announced for a session whose terminal tab is in front; Brow can tell this for iTerm2, Terminal, and tmux inside them. Sounds play when Claude asks for something or finishes, and when you jump to a session.")
         }
     }
 
@@ -79,9 +78,9 @@ struct AISettingsView: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text("Claude Code bridge")
+            Text("Local connection")
         } footer: {
-            Text("Brow listens for Claude Code hook events on this local port. Future updates will use it to surface tool-approval prompts in the notch.")
+            Text("Claude Code hooks and the brow command report to Brow on this port. Only programs on this Mac can reach it, and requests from web pages are refused.")
         }
     }
 
@@ -100,7 +99,7 @@ struct AISettingsView: View {
 
             if case .installedWithSiblings(let siblings) = installState {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Other tools also have a hook at PreToolUse / Notification — Claude Code will run them in parallel with Brow:")
+                    Text("Other tools have hooks for the same events. Claude Code runs them next to Brow's:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     ForEach(siblings, id: \.self) { command in
@@ -111,6 +110,12 @@ struct AISettingsView: View {
                             .truncationMode(.middle)
                     }
                 }
+            }
+
+            if installState == .outdated {
+                Text("This version of Brow uses more of Claude Code's events: what it is doing, its agents and task list, errors and interruptions. Update the hooks to see them.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
 
             if let error = hookError {
@@ -130,7 +135,6 @@ struct AISettingsView: View {
                     refreshInstallState()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isInstalled)
 
                 Button("Uninstall") {
                     do {
@@ -165,7 +169,7 @@ struct AISettingsView: View {
         } header: {
             Text("Claude Code hooks")
         } footer: {
-            Text("Installing adds a PermissionRequest + Notification entry to ~/.claude/settings.json that pipes hook payloads into the local Brow bridge over loopback. Uninstall removes only Brow's entries — your other hooks are left untouched.")
+            Text("Adds Brow's entries to the hooks in \(ClaudeCodeHookInstaller.claudeSettingsPath). Uninstall removes only those. Sessions started afterwards use them.")
         }
     }
 
@@ -173,6 +177,7 @@ struct AISettingsView: View {
         switch installState {
         case .installed:                return "checkmark.seal.fill"
         case .installedWithSiblings:    return "checkmark.seal"
+        case .outdated:                 return "arrow.triangle.2.circlepath"
         case .notInstalled:             return "circle"
         }
     }
@@ -180,7 +185,8 @@ struct AISettingsView: View {
     private var installStateTint: Color {
         switch installState {
         case .installed:                return .green
-        case .installedWithSiblings:    return .yellow
+        case .installedWithSiblings:    return .green
+        case .outdated:                 return .orange
         case .notInstalled:             return .secondary
         }
     }
@@ -188,7 +194,8 @@ struct AISettingsView: View {
     private var installStateTitle: String {
         switch installState {
         case .installed:                return "Hooks installed"
-        case .installedWithSiblings:    return "Hooks installed (with siblings)"
+        case .installedWithSiblings:    return "Hooks installed, next to others"
+        case .outdated:                 return "Hooks need an update"
         case .notInstalled:             return "Hooks not installed"
         }
     }
@@ -196,13 +203,14 @@ struct AISettingsView: View {
     private var installButtonLabel: String {
         switch installState {
         case .notInstalled:             return "Install Hooks"
+        case .outdated:                 return "Update Hooks"
         default:                        return "Reinstall"
         }
     }
 
     private var isInstalled: Bool {
         switch installState {
-        case .installed, .installedWithSiblings: return true
+        case .installed, .installedWithSiblings, .outdated: return true
         case .notInstalled: return false
         }
     }
@@ -211,51 +219,24 @@ struct AISettingsView: View {
         installState = ClaudeCodeHookInstaller.currentState()
     }
 
-    // MARK: - Approval queue (debug surface for PR #3 — real sneak peek in PR #5)
+    // MARK: - Requests
 
     @ViewBuilder
-    private var queueSection: some View {
+    private var requestsSection: some View {
         Section {
-            if store.pending.isEmpty {
-                Text("No tool calls waiting for approval.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(store.pending) { approval in
-                    pendingRow(approval)
-                }
+            if store.recentlyResolved.isEmpty {
+                Text("Nothing was asked yet.").foregroundStyle(.secondary)
             }
-
+            ForEach(store.recentlyResolved) { resolved in
+                resolvedRow(resolved)
+            }
             if !store.recentlyResolved.isEmpty {
-                Divider()
-                HStack {
-                    Text("Recent")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Clear") { store.clearRecentlyResolved() }
-                        .controlSize(.small)
-                }
-                ForEach(store.recentlyResolved) { resolved in
-                    resolvedRow(resolved)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button("Allow head") { store.decideHead(as: .allow) }
-                    .disabled(store.pending.isEmpty)
-                Button("Always allow head") { store.decideHead(as: .allowAlways) }
-                    .disabled(store.pending.isEmpty)
-                Button("Deny head") { store.decideHead(as: .deny) }
-                    .disabled(store.pending.isEmpty)
-                Spacer()
-                Text("\(store.pending.count) waiting / \(store.sessions.count) session\(store.sessions.count == 1 ? "" : "s")")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                Button("Clear") { store.clearRecentlyResolved() }.controlSize(.small)
             }
         } header: {
-            Text("Pending approvals")
+            Text("Recent requests")
         } footer: {
-            Text("Each PermissionRequest from Claude Code blocks here until you decide (max ~55s before Brow falls back to Claude Code's own dialog). Resolved or timed-out requests are kept under Recent so you can review prompts you missed.")
+            Text("What Claude asked for and how it was answered, since Brow started.")
         }
     }
 
@@ -280,63 +261,42 @@ struct AISettingsView: View {
         }
     }
 
-    @ViewBuilder
-    private func pendingRow(_ approval: PendingApproval) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(approval.toolName)
-                    .font(.body.weight(.semibold))
-                if let session = approval.sessionID {
-                    Text("session \(String(session.prefix(8)))")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(approval.receivedAt, style: .relative)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text(approval.targetDescription)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .truncationMode(.middle)
-            HStack(spacing: 6) {
-                Button("Allow")        { store.decide(approval.id, as: .allow) }
-                Button("Always allow") { store.decide(approval.id, as: .allowAlways) }
-                Button("Deny", role: .destructive) { store.decide(approval.id, as: .deny) }
-            }
-            .controlSize(.small)
-        }
-        .padding(.vertical, 4)
-    }
-
     // MARK: - Saved "Always allow" rules
 
     @ViewBuilder
     private var rulesSection: some View {
         Section {
+            if !blanketTools.isEmpty {
+                Label {
+                    Text("Brow allows every use of \(blanketTools.formatted()) without asking, in all projects. Remove a rule to be asked again.")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .font(.callout)
+            }
             if store.rules.isEmpty {
                 Text("No saved \"always allow\" rules.")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(store.rules) { rule in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(rule.toolName)
-                                .font(.body.monospaced())
-                            Text(rule.argMatcher ?? "(any arguments)")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
+                DisclosureGroup("\(store.rules.count) rules") {
+                    ForEach(store.rules) { rule in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(rule.toolName)
+                                    .font(.body.monospaced())
+                                Text(rule.argMatcher ?? "(any arguments)")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(rule.decision.rawValue)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(rule.decision == .allow ? .green : .red)
+                            Button("Remove", role: .destructive) {
+                                store.removeRule(rule)
+                            }
+                            .controlSize(.small)
                         }
-                        Spacer()
-                        Text(rule.decision.rawValue)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(rule.decision == .allow ? .green : .red)
-                        Button("Remove", role: .destructive) {
-                            store.removeRule(rule)
-                        }
-                        .controlSize(.small)
                     }
                 }
             }
@@ -346,7 +306,36 @@ struct AISettingsView: View {
         } header: {
             Text("Saved rules")
         } footer: {
-            Text("Rules live at \(PermissionRule.rulesPath). Picking \"Always allow\" on a pending entry adds a tool-name match here.")
+            Text("Kept in \(PermissionRule.rulesPath) by earlier versions. What you allow from the panel now becomes one of Claude Code's own rules, limited to what its button says.")
+        }
+    }
+
+    /// Tools that can do the most harm, allowed whatever their input is.
+    private var blanketTools: [String] {
+        ["Bash", "Edit", "MultiEdit", "Write", "WebFetch"].filter { tool in
+            store.rules.contains { $0.toolName == tool && $0.decision == .allow && $0.argMatcher == nil }
+        }
+    }
+
+    // MARK: - brow command
+
+    @ViewBuilder
+    private var commandSection: some View {
+        Section {
+            LabeledContent("Command") {
+                Text(ManagedHookBinary.commandURL.path)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text(verbatim: "brow run -- npm test\nbrow show deploy \"Deploying\" --progress 40\nbrow done deploy")
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+        } header: {
+            Text("Show other work in the island")
+        } footer: {
+            Text("Any script can show its progress and result next to your sessions. The command is there once the hooks are installed. Add its folder to your PATH, or link it into a folder that is.")
         }
     }
 
@@ -383,9 +372,6 @@ struct AISettingsView: View {
             }
         } header: {
             Text("Last event")
-        } footer: {
-            Text("Smoke-test from a terminal: curl -X POST -d '{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}' http://127.0.0.1:\(ClaudeCodeBridge.port)/event")
-                .font(.caption.monospaced())
         }
     }
 }

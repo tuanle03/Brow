@@ -86,7 +86,7 @@ Someone who runs several Claude Code sessions at once, mostly in tmux, on a notc
 
 ### Reply
 
-The done card has a reply field when the session runs in tmux, iTerm2 or Terminal. The text goes to that pane only if Claude is the program in the foreground there; otherwise the panel says why not. Without a known terminal there is no field.
+The done card has a reply field when the session runs in tmux or iTerm2. The text goes to that pane only if Claude is the program in the foreground there; otherwise the panel says why not. Without a known terminal there is no field.
 
 ### `brow`
 
