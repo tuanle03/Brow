@@ -22,6 +22,15 @@ let input = FileHandle.standardInput.readDataToEndOfFile()
 guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any] else {
     fail("The hook input is not a JSON object.")
 }
+
+// A copy of what Claude Code tells the user's status line, see StatusLineTap.
+if args.contains("--limits") {
+    if let limits = HookPayload.limits(payload, account: ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"]) {
+        BridgePost.post(limits, to: "/limits", timeout: 5)
+    }
+    exit(0)
+}
+
 let event = payload["hook_event_name"] as? String
 
 // A permission request waits for the user; everything else only reports.

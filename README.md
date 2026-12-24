@@ -36,6 +36,10 @@ or tmux pane:
 
 ![A failed npm test and a deploy with a progress bar, above two running sessions with their current step and a session that hit its usage limit](docs/screenshots/ai-sessions.jpg)
 
+See how much of your Claude limits is left before you run into them:
+
+![Two limits of three accounts with the time each resets, and the closed island saying that 82% of the 5-hour limit is used](docs/screenshots/ai-limits.jpg)
+
 Answer permission requests without leaving what you are doing:
 
 ![Request to run a command, one of three, with Deny, a note, Allow once and a rule for this project](docs/screenshots/ai-approval.jpg)
@@ -71,6 +75,9 @@ Music controls:
     are using. A finished turn is a short note in the closed notch. Neither
     appears for a session whose terminal tab you are looking at.
   - **Reply** to a finished turn from the notch, in tmux and iTerm2.
+  - **Limits**: how much of the 5-hour and weekly limit each of your Claude
+    accounts has used, and when it resets, with a short note at 80% and 95%.
+    Turn it on in **Settings → AI Sessions**.
   - Shortcuts for Allow / Allow-always / Deny live in
     **Settings → Shortcuts**. They act on the request on screen and are
     only taken while there is one.

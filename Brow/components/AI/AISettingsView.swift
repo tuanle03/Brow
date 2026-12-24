@@ -11,10 +11,14 @@ struct AISettingsView: View {
     @State private var hookError: String?
     @Default(.aiSoundEffectsEnabled) private var soundEffectsEnabled
     @Default(.aiFinishedStyle) private var finishedStyle
+    @Default(.aiLimitWarnings) private var limitWarnings
+    @State private var showsLimits = false
+    @State private var limitsError: String?
 
     var body: some View {
         Form {
             hooksSection
+            limitsSection
             preferencesSection
             rulesSection
             requestsSection
@@ -169,7 +173,7 @@ struct AISettingsView: View {
         } header: {
             Text("Claude Code hooks")
         } footer: {
-            Text("Adds Brow's entries to the hooks in \(ClaudeCodeHookInstaller.claudeSettingsPath). Uninstall removes only those. Sessions started afterwards use them.")
+            Text("Adds Brow's entries to the hooks in \(ClaudeCodeHookInstaller.claudeSettingsPath). Uninstall removes only what Brow added. Sessions started afterwards use them.")
         }
     }
 
@@ -217,6 +221,43 @@ struct AISettingsView: View {
 
     private func refreshInstallState() {
         installState = ClaudeCodeHookInstaller.currentState()
+        showsLimits = StatusLineTap.isOn
+    }
+
+    // MARK: - Usage limits
+
+    @ViewBuilder
+    private var limitsSection: some View {
+        Section {
+            Toggle("Show how much of your Claude limits is used", isOn: Binding(get: { showsLimits }, set: setShowsLimits))
+            if showsLimits {
+                Toggle("Tell me at 80% and 95%", isOn: $limitWarnings)
+            }
+            if let limitsError {
+                Text(limitsError).font(.callout).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Usage limits")
+        } footer: {
+            Text("For Claude subscriptions. Claude Code tells the 5-hour and weekly limits to its status line only, so Brow puts itself in front of the status line command in \(ClaudeCodeHookInstaller.claudeSettingsPath). Your status line looks the same as before, and turning this off puts your command back. The numbers appear after Claude's next answer.")
+        }
+        .toggleStyle(.switch)
+    }
+
+    private func setShowsLimits(_ isOn: Bool) {
+        do {
+            if isOn {
+                try StatusLineTap.turnOn()
+            } else {
+                try StatusLineTap.turnOff()
+                AIAppModel.shared.usage = UsageLimits()
+                Defaults[.aiUsageLimits] = []
+            }
+            limitsError = nil
+        } catch {
+            limitsError = error.localizedDescription
+        }
+        refreshInstallState()
     }
 
     // MARK: - Requests

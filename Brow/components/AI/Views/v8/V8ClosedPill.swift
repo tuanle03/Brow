@@ -81,7 +81,7 @@ struct V8ClosedPill: View {
                 ClosedSongMarquee(width: laneWidth - 28)
             }
         case let .finished(peek):
-            FinishedMark(failed: peek.failed)
+            FinishedMark(kind: peek.kind)
         case .mascot:
             BrowMascot(state: mascotState, size: 20)
         case .lanes, .empty:
@@ -121,14 +121,22 @@ struct V8ClosedPill: View {
     }
 }
 
-/// The sign of a turn or activity that just ended, shared with `CapsulePill`.
+/// The sign of what the pill shows for a moment, shared with `CapsulePill`.
 struct FinishedMark: View {
-    var failed: Bool
+    var kind: FinishedPeek.Kind
+
+    private var look: (symbol: String, tint: Color) {
+        switch kind {
+        case .done: ("checkmark.circle.fill", IslandStatus.completed)
+        case .failed: ("exclamationmark.circle.fill", IslandStatus.waitingForApproval)
+        case .limit: ("gauge.with.dots.needle.67percent", IslandStatus.waiting)
+        }
+    }
 
     var body: some View {
-        Image(systemName: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+        Image(systemName: look.symbol)
             .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(failed ? IslandStatus.waitingForApproval : IslandStatus.completed)
+            .foregroundStyle(look.tint)
             .accessibilityHidden(true)
     }
 }

@@ -37,6 +37,7 @@ struct DynamicNotchApp: App {
         // Boot the Claude Code bridge so PreToolUse / Notification hook posts
         // start arriving immediately. UI-level surfacing comes in later PRs.
         if !AppRuntime.isRunningTests {
+            AIAppModel.shared.usage = UsageLimits(accounts: Defaults[.aiUsageLimits])
             ClaudeCodeBridge.shared.start()
             ManagedHookBinary.refreshIfInstalled()
         }
