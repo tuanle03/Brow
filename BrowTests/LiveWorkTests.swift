@@ -86,8 +86,11 @@ final class LiveWorkTests: XCTestCase {
 
         try send("Stop", ["background_tasks": [
             ["id": "a1", "type": "subagent", "status": "running", "description": "Look around", "agent_type": "Explore"],
+            ["id": "a2", "type": "subagent", "status": "running", "description": "Look closer", "agent_type": "Explore"],
         ]])
         XCTAssertEqual(session.phase, .running)
+        XCTAssertEqual(session.rowDetail, "Waiting for 2 agents")
+        try send("SubagentStop", ["agent_id": "a2", "agent_type": "Explore"])
         XCTAssertEqual(session.rowDetail, "Waiting for 1 agent")
 
         // Claude Code goes on with a prompt of its own when the agent is done.

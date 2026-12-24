@@ -79,7 +79,9 @@ extension AgentSession {
     /// "3/7 Fix the bridge", or the current tool call when there is no task list.
     private var progressText: String? {
         // Once the turn is over only its agents still work.
-        if work.turnEnded, !work.agents.isEmpty { return summary }
+        if work.turnEnded, !work.agents.isEmpty {
+            return "Waiting for \(work.agents.count) agent\(work.agents.count == 1 ? "" : "s")"
+        }
         let task = work.tasks.first { $0.status == .inProgress }?.subject
         let parts = [progressCount, (task ?? work.activity).map(Self.oneLine)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")

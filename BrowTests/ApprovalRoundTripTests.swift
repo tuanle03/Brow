@@ -46,7 +46,8 @@ final class ApprovalRoundTripTests: XCTestCase {
     func testDenyCanSayWhatToDoInstead() {
         let json = ApprovalDecision.deny(message: "Use pnpm").hookOutputJSON(for: approval())
         let hook = decode(json)?["hookSpecificOutput"] as? [String: Any]
-        XCTAssertEqual((hook?["decision"] as? [String: Any])?["message"] as? String, "Use pnpm")
+        XCTAssertEqual((hook?["decision"] as? [String: Any])?["message"] as? String,
+                       "The user denied this request and said: Use pnpm")
     }
 
     func testAllowingWithASuggestionCarriesUpdatedPermissions() {

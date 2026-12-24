@@ -63,7 +63,7 @@ Someone who runs several Claude Code sessions at once, mostly in tmux, on a notc
 - A request leaves the notch when it is answered in the notch, when the hook goes away (Esc, Claude quits), when the same tool call with the same input is reported as finished, or when the turn it belongs to ends. Requests from background subagents outlive the main turn. There is no timer any more.
 - The card shows the whole command with its description, a coloured diff for edits, the content of new files, or the plan as formatted text. It scrolls inside the card, so the buttons stay in place.
 - The buttons are Deny, Allow once, and the scoped permissions Claude Code itself suggests. The blanket rule is no longer offered. Rules saved earlier keep working and can be removed in Settings, which marks the ones that allow anything.
-- Denying can carry a sentence for Claude. For a plan the buttons read Keep planning and Approve plan.
+- Denying can carry a sentence for Claude. It is sent as the user's words, because Claude ignored a bare sentence in a live test. For a plan the buttons read Keep planning and Approve plan.
 - The shortcuts are registered only while a request waits.
 
 ### Session state

@@ -7,13 +7,13 @@ final class HookRoundTripTests: XCTestCase {
     private var bridge: ClaudeCodeBridge!
     private var port: UInt16 = 0
     private let sessionID = "hook-\(UUID().uuidString)"
-    private var store: ClaudeCodeStore { .shared }
+    private let store = ClaudeCodeStore(rules: [])
     private var session: AgentSession? { AIAppModel.shared.state.sessionsByID[sessionID] }
 
     override func setUp() async throws {
         // Below the range macOS hands out to outgoing connections.
         port = UInt16.random(in: 30_000..<49_000)
-        bridge = ClaudeCodeBridge(port: port)
+        bridge = ClaudeCodeBridge(port: port, store: store)
         bridge.start()
         try await wait("the bridge to listen") { self.bridge.isListening || self.bridge.lastError != nil }
         XCTAssertNil(bridge.lastError)
@@ -68,7 +68,6 @@ final class HookRoundTripTests: XCTestCase {
         return try run(["--source", "claude"], input: base.merging(fields) { $1 })
     }
 
-    /// A tool of its own, so that no rule the user has saved answers for it.
     private let call: [String: Any] = ["tool_name": "BrowTestTool", "tool_input": ["target": "a"]]
 
     private var waiting: [PendingApproval] { store.pending.filter { $0.sessionID == sessionID } }

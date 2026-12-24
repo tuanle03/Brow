@@ -246,7 +246,9 @@ enum ApprovalDecision: Equatable {
             ])
         case .deny(let message):
             var decision: [String: Any] = ["behavior": "deny"]
-            if let message { decision["message"] = message }
+            // Claude reads this as the result of the tool. Without saying whose
+            // words they are it takes them for odd output and ignores them.
+            if let message { decision["message"] = "The user denied this request and said: \(message)" }
             return Self.responseJSON(decision: decision)
         case .ask:
             return "{}"

@@ -24,10 +24,13 @@ final class ClaudeCodeBridge: ObservableObject {
     private var connections: [NWConnection] = []
 
     private let port: UInt16
+    private let store: ClaudeCodeStore
 
-    /// Tests use a port of their own, next to a running Brow.
-    init(port: UInt16 = ClaudeCodeBridge.port) {
+    /// Tests use a port and a store of their own, next to a running Brow and
+    /// without the user's saved rules.
+    init(port: UInt16 = ClaudeCodeBridge.port, store: ClaudeCodeStore = .shared) {
         self.port = port
+        self.store = store
     }
 
     func start() {
@@ -192,7 +195,6 @@ final class ClaudeCodeBridge: ObservableObject {
         context: AgentBridgeEnvelope.HookRuntimeContextDTO?,
         on connection: NWConnection
     ) async -> String {
-        let store = ClaudeCodeStore.shared
         let model = AIAppModel.shared
 
         if case let .permissionRequest(payload) = event.event {
@@ -203,7 +205,7 @@ final class ClaudeCodeBridge: ObservableObject {
             let id = UUID()
             model.ingest(ClaudeEventMapping.mapClaudeEvent(event, context: context, askID: id.uuidString))
             refreshTitle(for: event)
-            watchForClose(connection) { store.withdraw(id) }
+            watchForClose(connection) { [store] in store.withdraw(id) }
             let output = await store.handlePermissionRequest(payload, rawJSON: event.rawJSON, id: id)
             if let sessionID = payload.sessionID {
                 model.ingest([.actionableStateResolved(ActionableStateResolved(
@@ -241,7 +243,7 @@ final class ClaudeCodeBridge: ObservableObject {
 
     private func turnEnded(_ sessionID: String?) {
         guard let sessionID else { return }
-        ClaudeCodeStore.shared.withdrawAll(sessionID: sessionID, agentID: nil)
+        store.withdrawAll(sessionID: sessionID, agentID: nil)
         AttentionCenter.shared.turnFinished(sessionID)
     }
 }

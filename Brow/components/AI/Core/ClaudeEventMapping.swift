@@ -139,9 +139,7 @@ enum ClaudeEventMapping {
             let agents = background.filter(\.isAgent)
             let completed = SessionCompleted(
                 sessionID: sessionID,
-                summary: agents.isEmpty
-                    ? "Claude finished responding."
-                    : "Waiting for \(agents.count) agent\(agents.count == 1 ? "" : "s")",
+                summary: "Claude finished responding.",
                 timestamp: timestamp,
                 lastAssistantMessage: p.lastAssistantMessage,
                 runningAgents: agents.map { .init(id: $0.id, name: $0.name) },
