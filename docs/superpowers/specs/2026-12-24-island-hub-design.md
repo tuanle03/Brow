@@ -83,6 +83,7 @@ Someone who runs several Claude Code sessions at once, mostly in tmux, on a notc
 - A request opens the panel only on the display with the pointer, or on the main one if that display has no island. Other displays show it in the closed island.
 - Finished turns show in the closed island for 6 s: a check mark and the project. Opening it shows the answer. Settings offers "Open the panel" and "Don't show" as well.
 - Nothing opens for a session whose terminal tab or pane is in front. This is checked for tmux, iTerm2 and Terminal, and never asks for a permission by itself.
+- When the panel closes, the app in front gets the keyboard back. Before, a click on the island kept it until the user clicked somewhere else.
 - Sounds: one for a request, one for a finished turn, both behind the existing switch.
 
 ### Reply

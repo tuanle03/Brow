@@ -749,6 +749,9 @@ struct ContentView: View {
     }
 
     private func panelClosed() {
+        if let window = NSApp.keyWindow as? BrowSkyLightWindow, window.screen?.displayUUID == vm.screenUUID {
+            window.returnKeyboard()
+        }
         // The panel opens with a finished turn only until the user has seen it.
         // One that came up as the panel closed was not seen.
         if coordinator.currentView == .ai, Date().timeIntervalSince(surfaceShownAt) > 1,
