@@ -34,11 +34,23 @@ and volume:
 Every Claude Code session at a glance. Click one to open its terminal tab
 or tmux pane:
 
-![List of AI sessions grouped into in progress, just done and idle](docs/screenshots/ai-sessions.jpg)
+![A failed npm test and a deploy with a progress bar, above two running sessions with their current step and a session that hit its usage limit](docs/screenshots/ai-sessions.jpg)
 
 Answer permission requests without leaving what you are doing:
 
-![Permission request to run git push, with Deny, Allow and Always allow buttons](docs/screenshots/ai-approval.jpg)
+![Request to run a command, one of three, with Deny, a note, Allow once and a rule for this project](docs/screenshots/ai-approval.jpg)
+
+See what an edit changes before you allow it:
+
+![Request to edit total.ts with the removed and added lines](docs/screenshots/ai-edit.jpg)
+
+Read the result and reply from the island:
+
+![Finished turn with its duration, Claude's answer and a reply field](docs/screenshots/ai-done.jpg)
+
+While closed, it says who is waiting, what is done and how far Claude is:
+
+![Closed notch and capsule with a waiting request, a finished turn and a running session at step 1 of 3](docs/screenshots/ai-closed.jpg)
 
 Music controls:
 
