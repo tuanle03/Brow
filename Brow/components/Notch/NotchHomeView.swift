@@ -19,7 +19,8 @@ struct MusicPlayerView: View {
     var body: some View {
         HStack {
             AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace).padding(.all, 5)
-            MusicControlsView().drawingGroup().compositingGroup()
+            // No drawingGroup here: it cannot draw the AppKit view in MarqueeText.
+            MusicControlsView().compositingGroup()
         }
     }
 }
@@ -145,14 +146,13 @@ struct MusicControlsView: View {
                 frameWidth: width)
             MarqueeText(
                 $musicManager.artistName,
-                font: .headline,
+                font: .headline.weight(.medium),
                 nsFont: .headline,
                 textColor: Defaults[.playerColorTinting]
                     ? Color(nsColor: musicManager.avgColor)
                         .ensureMinimumBrightness(factor: 0.6) : .gray,
                 frameWidth: width
             )
-            .fontWeight(.medium)
             if Defaults[.enableLyrics] {
                 TimelineView(.animation(minimumInterval: 0.25)) { timeline in
                     let currentElapsed: Double = {
