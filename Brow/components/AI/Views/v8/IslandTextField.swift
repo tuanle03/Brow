@@ -6,10 +6,16 @@ struct IslandTextField: View {
     var placeholder: LocalizedStringKey
     @Binding var text: String
     var model: AIAppModel = .shared
+    /// For a field that appears because the user asked for it.
+    var takesFocus = false
     var onSubmit: () -> Void = {}
+
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         TextField(placeholder, text: $text)
+            .focused($isFocused)
+            .onAppear { isFocused = takesFocus }
             .textFieldStyle(.plain)
             .font(.system(size: 12))
             .foregroundStyle(V6Palette.paper)

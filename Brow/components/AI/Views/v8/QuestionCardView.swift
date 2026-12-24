@@ -118,7 +118,7 @@ struct QuestionCardView: View {
             if option.allowsFreeform, isSelected {
                 IslandTextField(
                     placeholder: "Type your answer", text: freeformBinding(index: index, option: option),
-                    model: model, onSubmit: { if canSubmit { submit() } }
+                    model: model, takesFocus: true, onSubmit: { if canSubmit { submit() } }
                 )
                 .padding([.horizontal, .bottom], 6)
             }

@@ -47,18 +47,24 @@ Music controls:
 ## Highlights beyond upstream
 
 - **Claude Code integration** — Brow listens for the Claude Code
-  hooks on `127.0.0.1:21064` and surfaces them in the notch:
-  - The notch auto-expands into a dedicated AI tab when a
-    permission request arrives, with a prominent
-    Allow / Suggestion / Deny row sized for the notch.
-  - `AskUserQuestion` is auto-allowed and surfaces a toast pointing
-    the user to the terminal — Claude's native multi-choice picker
-    stays in charge.
-  - A rainbow halo wraps the notch outline (3 corners + bottom edge)
-    while there's something waiting, fading out once the queue is
-    empty.
-  - Keyboard shortcuts for Allow / Allow-always / Deny live in
-    **Settings → Shortcuts** and act on the head of the queue.
+  hooks on `127.0.0.1:21064` and shows every session in the notch:
+  - **Requests** show the whole command, a diff or the plan. Allow once,
+    pick one of Claude Code's own scoped rules, or deny and say what to do
+    instead. Questions are answered in the notch too. Requests from several
+    agents queue up, and one you answer in the terminal goes away.
+  - **Progress**: what each session is doing, its task list, its running
+    agents and background commands. A session counts as done only when its
+    agents are, and an API error is not shown as a success.
+  - **Quiet by default**: only a request opens the panel, on the display you
+    are using. A finished turn is a short note in the closed notch. Neither
+    appears for a session whose terminal tab you are looking at.
+  - **Reply** to a finished turn from the notch, in tmux and iTerm2.
+  - Shortcuts for Allow / Allow-always / Deny live in
+    **Settings → Shortcuts**. They act on the request on screen and are
+    only taken while there is one.
+- **Anything else that takes a while** — the `brow` command shows the
+  progress of builds, deployments and scripts next to your sessions, see
+  [below](#show-other-work-in-the-notch).
 - **Per-screen display selection** — pick any subset of connected
   displays to render the notch on, with a "Select all / none" menu.
   The selection is keyed by display UUID and persists across
@@ -90,6 +96,29 @@ Music controls:
 > Finder → **Open** → **Open** in the prompt. That also bypasses
 > Gatekeeper but only works for some users on recent macOS versions;
 > the `xattr` command is the reliable fallback.
+
+## Show other work in the notch
+
+Installing the Claude Code hooks (**Settings → AI Sessions**) also puts the `brow`
+command into `~/Library/Application Support/Brow/bin`. Add that folder to
+your `PATH`, then:
+
+```bash
+brow run -- npm test                       # time, result and exit code of a command
+brow show deploy "Deploying" --progress 40 --url https://ci.example.com/42
+brow done deploy --detail "v2 is live"     # or: brow fail deploy
+```
+
+Programs can post the same as JSON:
+
+```bash
+curl http://127.0.0.1:21064/activity \
+  -d '{"id": "deploy", "title": "Deploying", "progress": 0.4, "state": "running"}'
+```
+
+`state` is `running`, `done`, `failed` or `cleared`; `detail`, `icon` (an SF
+Symbol) and `url` (http or https) are optional. Activities are display only.
+They disappear 10 minutes after they end, or after 30 minutes without news.
 
 ## Requirements
 

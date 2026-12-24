@@ -42,7 +42,7 @@ struct ApprovalCardView: View {
             if isPlan || showsMessage {
                 IslandTextField(
                     placeholder: isPlan ? "What should change? (optional)" : "What should Claude do instead?",
-                    text: $message, model: model, onSubmit: deny
+                    text: $message, model: model, takesFocus: showsMessage, onSubmit: deny
                 )
             }
 
