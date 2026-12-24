@@ -271,16 +271,19 @@ enum ClaudeCodeHookInstaller {
         }
     }
 
-    /// Removes every entry whose nested `command` field matches Brow's
-    /// inline command or the legacy script path, across all hook event
-    /// keys. Empty buckets get pruned. Mutates in place.
+    /// Removes every command that matches Brow's inline command or the legacy
+    /// script path, across all hook event keys. A command of the user's in the same
+    /// entry stays. Empty entries and buckets get pruned. Mutates in place.
     private static func sweepOurHook(from hooks: inout Settings) {
         for hookName in Array(hooks.keys) {
             guard var bucket = hooks[hookName] as? [Any] else { continue }
-            bucket.removeAll { entry in
-                guard let dict = entry as? [String: Any],
-                      let inner = dict["hooks"] as? [[String: Any]] else { return false }
-                return inner.contains { isOurCommand(($0["command"] as? String) ?? "") }
+            bucket = bucket.compactMap { entry in
+                guard var dict = entry as? [String: Any],
+                      let inner = dict["hooks"] as? [[String: Any]] else { return entry }
+                let others = inner.filter { !isOurCommand(($0["command"] as? String) ?? "") }
+                guard others.count < inner.count else { return entry }
+                dict["hooks"] = others
+                return others.isEmpty ? nil : dict
             }
             if bucket.isEmpty {
                 hooks.removeValue(forKey: hookName)

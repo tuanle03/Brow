@@ -18,6 +18,11 @@ final class TerminalReplyTests: XCTestCase {
         XCTAssertEqual(TerminalReply.appleScriptLiteral(#"say "hi" \ bye"#), #""say \"hi\" \\ bye""#)
     }
 
+    func testTmuxGetsTheLastSemicolon() {
+        XCTAssertEqual(TmuxLocator.literal("one; two;"), #"one; two\;"#)
+        XCTAssertEqual(TmuxLocator.literal("one; two"), "one; two")
+    }
+
     @MainActor
     func testOnlyReachableTerminalsOfferAReply() {
         func target(_ app: String, tmux: String? = nil, tty: String? = "/dev/ttys001") -> JumpTarget {

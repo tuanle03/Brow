@@ -50,6 +50,20 @@ final class ApprovalRoundTripTests: XCTestCase {
                        "The user denied this request and said: Use pnpm")
     }
 
+    /// Seen in a live session: without the input the terminal goes on waiting.
+    func testApprovingAPlanReturnsItsInput() {
+        let plan = PendingApproval(
+            id: UUID(), receivedAt: Date(), sessionID: "s1", agentID: nil, toolName: "ExitPlanMode",
+            toolInput: ["plan": .string("Do it")], projectDirectory: nil, suggestions: [], rawJSON: "{}"
+        )
+        func decision(_ answer: ApprovalDecision, _ approval: PendingApproval) -> [String: Any]? {
+            (decode(answer.hookOutputJSON(for: approval))?["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any]
+        }
+        XCTAssertEqual(decision(.allow, plan)?["updatedInput"] as? [String: String], ["plan": "Do it"])
+        XCTAssertNil(decision(.deny(), plan)?["updatedInput"])
+        XCTAssertNil(decision(.allow, approval())?["updatedInput"])
+    }
+
     func testAllowingWithASuggestionCarriesUpdatedPermissions() {
         let suggestion = PermissionSuggestion(
             type: "addRules",

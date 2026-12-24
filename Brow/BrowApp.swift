@@ -366,13 +366,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // AI Sessions: these answer the request on screen, which is the head of the queue.
         KeyboardShortcuts.onKeyDown(for: .aiApprovalAllow) {
-            Task { @MainActor in ClaudeCodeStore.shared.decideHead(as: .allow) }
+            Task { @MainActor in AttentionCenter.shared.answerByShortcut { $0.decideByShortcut($1, as: .allow) } }
         }
         KeyboardShortcuts.onKeyDown(for: .aiApprovalAllowAlways) {
-            Task { @MainActor in ClaudeCodeStore.shared.allowHeadLastingly() }
+            Task { @MainActor in AttentionCenter.shared.answerByShortcut { $0.allowLastinglyByShortcut($1) } }
         }
         KeyboardShortcuts.onKeyDown(for: .aiApprovalDeny) {
-            Task { @MainActor in ClaudeCodeStore.shared.decideHead(as: .deny()) }
+            Task { @MainActor in AttentionCenter.shared.answerByShortcut { $0.decideByShortcut($1, as: .deny()) } }
         }
         AttentionCenter.shared.start()
 

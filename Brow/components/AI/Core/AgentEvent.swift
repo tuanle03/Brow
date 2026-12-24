@@ -71,13 +71,19 @@ struct SessionActivityUpdated: Equatable, Codable, Sendable {
     var phase: SessionPhase
     var timestamp: Date
     var title: String?
+    /// False for a prompt that Claude Code gives itself.
+    var isFromUser: Bool?
 
-    init(sessionID: String, summary: String, phase: SessionPhase, timestamp: Date, title: String? = nil) {
+    init(
+        sessionID: String, summary: String, phase: SessionPhase, timestamp: Date, title: String? = nil,
+        isFromUser: Bool? = nil
+    ) {
         self.sessionID = sessionID
         self.summary = summary
         self.phase = phase
         self.timestamp = timestamp
         self.title = title
+        self.isFromUser = isFromUser
     }
 }
 

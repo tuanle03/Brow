@@ -6,6 +6,9 @@ struct LiveWork: Codable, Sendable, Equatable {
     var turnStartedAt: Date?
     /// The turn is over, yet the session runs on while its agents do.
     var turnEnded = false
+    /// The turn ended while agents still ran. Claude Code goes on with a prompt of
+    /// its own when they report back, and that is still the same work.
+    var waitedForAgents = false
     /// How long the last finished turn took.
     var lastTurn: TimeInterval?
     /// "Editing auth.rb". Nil between tools and between turns.

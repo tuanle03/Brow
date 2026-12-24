@@ -91,7 +91,8 @@ enum ClaudeEventMapping {
                 summary: isFromUser ? "You: \(short(trimmed, max: 80))" : "Continuing after background work.",
                 phase: .running,
                 timestamp: timestamp,
-                title: titleFromCwd(p.cwd)
+                title: titleFromCwd(p.cwd),
+                isFromUser: isFromUser
             )
             // The reducer keeps the first `initialUserPrompt` it sees, so
             // sending both on every prompt is safe.

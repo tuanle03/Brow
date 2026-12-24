@@ -60,11 +60,12 @@ Someone who runs several Claude Code sessions at once, mostly in tmux, on a notc
 
 - Every request has its own identity, from the hook connection to the button. What is shown is what gets answered, also by shortcut.
 - Requests wait in line, oldest first. A new one never replaces the one on screen; the header says "1 of 3". Buttons ignore clicks for the first 0.4 s after the card changes.
-- A request leaves the notch when it is answered in the notch, when the hook goes away (Esc, Claude quits), when the same tool call with the same input is reported as finished, or when the turn it belongs to ends. Requests from background subagents outlive the main turn. There is no timer any more.
+- A request leaves the notch when it is answered in the notch, when the hook goes away (Esc, Claude quits), when the tool call is reported as finished, when its shell command is seen running, when the same agent starts its next tool, or when the turn it belongs to ends. Requests from background subagents outlive the main turn. The 55 s timer remains only for hooks that were not updated yet, because those do not report finished tools.
 - The card shows the whole command with its description, a coloured diff for edits, the content of new files, or the plan as formatted text. It scrolls inside the card, so the buttons stay in place.
 - The buttons are Deny, Allow once, and the scoped permissions Claude Code itself suggests. The blanket rule is no longer offered. Rules saved earlier keep working and can be removed in Settings, which marks the ones that allow anything.
 - Denying can carry a sentence for Claude. It is sent as the user's words, because Claude ignored a bare sentence in a live test. For a plan the buttons read Keep planning and Approve plan.
-- The shortcuts are registered only while a request waits.
+- The shortcuts are registered only while a request card is on screen, and answer that card. A request that waits quietly cannot be approved unseen.
+- Approving a plan returns the plan as `updatedInput`. Without it Claude Code goes on waiting in the terminal (live test).
 
 ### Session state
 
@@ -79,7 +80,7 @@ Someone who runs several Claude Code sessions at once, mostly in tmux, on a notc
 
 ### Attention
 
-- A request opens the panel only on the display with the pointer. Other displays show it in the closed island.
+- A request opens the panel only on the display with the pointer, or on the main one if that display has no island. Other displays show it in the closed island.
 - Finished turns show in the closed island for 6 s: a check mark and the project. Opening it shows the answer. Settings offers "Open the panel" and "Don't show" as well.
 - Nothing opens for a session whose terminal tab or pane is in front. This is checked for tmux, iTerm2 and Terminal, and never asks for a permission by itself.
 - Sounds: one for a request, one for a finished turn, both behind the existing switch.

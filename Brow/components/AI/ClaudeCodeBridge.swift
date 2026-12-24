@@ -139,6 +139,30 @@ final class ClaudeCodeBridge: ObservableObject {
         }
     }
 
+    /// Takes the request away once it was answered in the terminal, for the cases in
+    /// which no event tells.
+    private func watchForStart(of request: PermissionRequestPayload, agent: Int32?, id: UUID) {
+        let store = store
+        // Hooks from before an update do not report finished tools at all.
+        if ClaudeCodeHookInstaller.currentState() == .outdated {
+            Task {
+                try? await Task.sleep(for: .seconds(55))
+                store.withdraw(id)
+            }
+        }
+        guard request.toolName == "Bash", let agent, case let .string(command)? = request.toolInput?["command"] else { return }
+        let asked = Date()
+        Task {
+            repeat {
+                try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(300))
+                let hasStarted = await Task.detached(priority: .utility) {
+                    CommandProbe.isRunning(command, startedBy: agent, since: asked)
+                }.value
+                if hasStarted { store.withdraw(id) }
+            } while store.pending.contains { $0.id == id }
+        }
+    }
+
     /// Reads the file off the main actor. The result comes back after the event
     /// itself was folded in, because every branch of `handle` does that before
     /// it first suspends.
@@ -206,6 +230,7 @@ final class ClaudeCodeBridge: ObservableObject {
             model.ingest(ClaudeEventMapping.mapClaudeEvent(event, context: context, askID: id.uuidString))
             refreshTitle(for: event)
             watchForClose(connection) { [store] in store.withdraw(id) }
+            watchForStart(of: payload, agent: context?.agentPID, id: id)
             let output = await store.handlePermissionRequest(payload, rawJSON: event.rawJSON, id: id)
             if let sessionID = payload.sessionID {
                 model.ingest([.actionableStateResolved(ActionableStateResolved(
@@ -222,6 +247,8 @@ final class ClaudeCodeBridge: ObservableObject {
         case let .userPromptSubmit(payload):
             refreshTitle(for: event)
             store.withdrawAll(sessionID: payload.sessionID, agentID: nil)
+        case let .toolStarted(call):
+            store.withdraw(overtakenBy: call)
         case let .toolFinished(call):
             store.withdraw(finished: call)
         case let .subagentStopped(payload):
@@ -235,7 +262,7 @@ final class ClaudeCodeBridge: ObservableObject {
             store.withdrawAll(sessionID: payload.sessionID, agentID: nil)
         case let .sessionEnd(payload):
             store.withdrawAll(sessionID: payload.sessionID)
-        case .notification, .toolStarted, .subagentStarted, .interrupted, .permissionRequest, .unknown:
+        case .notification, .subagentStarted, .interrupted, .permissionRequest, .unknown:
             break
         }
         return "{}"
@@ -263,6 +290,8 @@ struct AgentBridgeEnvelope {
         var terminalApp: String?
         var bundleID: String?
         var tty: String?
+        /// The Claude Code process.
+        var agentPID: Int32?
         var terminalSessionID: String?
         var tmuxSocket: String?
         var tmuxPane: String?

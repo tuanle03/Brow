@@ -28,9 +28,9 @@ enum ActivityCommand {
                 return try runCommand(Array(arguments.dropFirst()))
             case "show", "done", "fail", "clear":
                 let body = try activity(arguments)
-                guard BridgePost.post(body, to: "/activity", timeout: 5) != nil else {
+                // No reason for a script to stop.
+                if BridgePost.post(body, to: "/activity", timeout: 5) == nil {
                     printError("Brow isn't running, or it refused the activity.")
-                    return 1
                 }
                 return 0
             case "help", "--help", "-h":
@@ -99,8 +99,7 @@ enum ActivityCommand {
 
         // The command takes over this terminal as if it had been started directly.
         // Ctrl-C reaches it too; this process only waits to report how it ended.
-        signal(SIGINT, SIG_IGN)
-        signal(SIGQUIT, SIG_IGN)
+        for number in [SIGINT, SIGQUIT] { signal(number, SIG_IGN) }
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
@@ -122,6 +121,14 @@ enum ActivityCommand {
             report("failed", "Could not start")
             return 127
         }
+        // `kill` and a closed terminal are meant for the command as well.
+        let forwarded = [SIGTERM, SIGHUP].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler { kill(pid, number) }
+            source.resume()
+            return source
+        }
         // Long commands stay listed as long as someone reports them.
         let heartbeat = DispatchSource.makeTimerSource(queue: .global())
         heartbeat.schedule(deadline: .now() + 300, repeating: 300)
@@ -131,10 +138,16 @@ enum ActivityCommand {
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1, errno == EINTR {}
         heartbeat.cancel()
+        forwarded.forEach { $0.cancel() }
         let signalNumber = status & 0x7f
         let code = signalNumber == 0 ? (status >> 8) & 0xff : 128 + signalNumber
         let time = duration(Date().timeIntervalSince(started))
         report(code == 0 ? "done" : "failed", code == 0 ? "\(folder), \(time)" : "\(folder), exit code \(code) after \(time)")
+        // End the way the command did, so that Ctrl-C also stops a loop around it.
+        if [SIGINT, SIGTERM, SIGHUP].contains(signalNumber) {
+            signal(signalNumber, SIG_DFL)
+            kill(getpid(), signalNumber)
+        }
         return code
     }
 

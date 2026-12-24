@@ -97,7 +97,7 @@ struct IslandSurfaceView: View {
                             requestCard(ask, id: id, in: session)
                                 // A new request starts with a clean card.
                                 .id(id)
-                                .modifier(ClickGuard())
+                                .modifier(CardOnScreen(request: id))
                         }
                     }
                 case let .completionCard(sessionID):
@@ -249,9 +249,13 @@ struct IslandSurfaceView: View {
     }
 }
 
-/// Ignores clicks for a moment. When one request follows another the buttons stay
-/// where they are, and a second click meant for the first must not answer both.
-private struct ClickGuard: ViewModifier {
+/// Takes answers only after a moment. When one request follows another the buttons
+/// stay where they are, and a second click or key press meant for the first must
+/// not answer both.
+private struct CardOnScreen: ViewModifier {
+    let request: UUID
+
+    @State private var card = UUID()
     @State private var isReady = false
 
     func body(content: Content) -> some View {
@@ -259,8 +263,11 @@ private struct ClickGuard: ViewModifier {
             .allowsHitTesting(isReady)
             .task {
                 try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
                 isReady = true
+                AttentionCenter.shared.cardAppeared(card, request: request)
             }
+            .onDisappear { AttentionCenter.shared.cardDisappeared(card) }
     }
 }
 

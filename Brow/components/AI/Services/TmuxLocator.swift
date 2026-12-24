@@ -67,7 +67,16 @@ struct TmuxLocator: Sendable {
 
     /// Types `text` into the pane, literally. Returns whether tmux took it.
     func type(_ text: String, into pane: String) -> Bool {
-        run(["send-keys", "-t", pane, "-l", "--", text]) != nil
+        // While the user has scrolled up, keys go to tmux instead of the program.
+        if let mode = rows(["display-message", "-p", "-t", pane, "#{pane_in_mode}"]).first?.first, mode != "0" {
+            _ = run(["send-keys", "-t", pane, "-X", "cancel"])
+        }
+        return run(["send-keys", "-t", pane, "-l", "--", Self.literal(text)]) != nil
+    }
+
+    /// tmux takes a semicolon at the end of an argument for the end of the command.
+    static func literal(_ text: String) -> String {
+        text.hasSuffix(";") ? text.dropLast() + "\\;" : text
     }
 
     func pressReturn(in pane: String) -> Bool {

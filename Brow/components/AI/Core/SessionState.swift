@@ -63,7 +63,8 @@ struct SessionState: Equatable, Sendable {
         switch event {
         case let .sessionStarted(payload):
             let previous = sessionsByID[payload.sessionID]
-            let turnGoesOn = payload.keepsTurn == true && previous?.phase == .running
+            let turnGoesOn = payload.keepsTurn == true
+                && (previous?.phase == .running || previous?.phase.requiresAttention == true)
             var session = AgentSession(
                 id: payload.sessionID,
                 title: payload.title,
@@ -85,6 +86,15 @@ struct SessionState: Equatable, Sendable {
             session.isSessionEnded = false
             session.isProcessAlive = true
             session.processNotSeenCount = 0
+            if let previous {
+                // Their hooks still wait; the store tells when they do not.
+                session.asks = previous.asks
+                if payload.keepsTurn == true {
+                    session.work = previous.work
+                    session.failure = previous.failure
+                }
+                session.settle(otherwise: session.phase)
+            }
             upsert(session)
 
         case let .activityUpdated(payload):
@@ -96,11 +106,16 @@ struct SessionState: Equatable, Sendable {
             // to a session at rest starts a new one, as does the first one Brow sees.
             if payload.phase == .running,
                session.phase == .idle || session.phase == .completed || session.work.turnStartedAt == nil {
-                session.work.turnStartedAt = payload.timestamp
+                if payload.isFromUser != false || !session.work.waitedForAgents || session.work.turnStartedAt == nil {
+                    session.work.turnStartedAt = payload.timestamp
+                }
                 session.work.commands = []
                 session.failure = nil
             }
-            if payload.phase == .running { session.work.turnEnded = false }
+            if payload.phase == .running {
+                session.work.turnEnded = false
+                session.work.waitedForAgents = false
+            }
             // Progress says nothing about a request that is still open.
             if payload.phase != .running { session.asks = [] }
             if session.asks.isEmpty {
@@ -153,6 +168,7 @@ struct SessionState: Equatable, Sendable {
             session.failure = payload.failure
             session.work.activity = nil
             session.work.turnEnded = true
+            session.work.waitedForAgents = !agents.isEmpty
             session.work.lastTurn = session.work.turnStartedAt.map { payload.timestamp.timeIntervalSince($0) }
             // The hook lists what is really left; what was counted before may
             // include agents that were stopped without a word. Keep what is
@@ -215,12 +231,22 @@ struct SessionState: Equatable, Sendable {
             guard session.phase.requiresAttention else { return }
 
             session.asks.removeAll { payload.askID == nil || $0.id == payload.askID }
-            session.settle(otherwise: .running)
+            // The turn, and the last agent too, may have ended in the meantime.
+            session.settle(otherwise: session.work.turnEnded && session.work.agents.isEmpty ? .completed : .running)
             if session.asks.isEmpty { session.summary = payload.summary }
             session.updatedAt = payload.timestamp
             upsert(session)
 
         case let .workUpdated(payload):
+            // Claude Code runs agents of its own after a turn. The end of one says
+            // nothing about a session that is unknown or at rest.
+            if case .agentStopped = payload.change {
+                guard let known = sessionsByID[payload.sessionID] else { return }
+                guard known.phase == .running || known.phase.requiresAttention else {
+                    sessionsByID[payload.sessionID]?.work.apply(payload.change)
+                    return
+                }
+            }
             guard var session = upsertedSession(id: payload.sessionID, timestamp: payload.timestamp) else {
                 return
             }

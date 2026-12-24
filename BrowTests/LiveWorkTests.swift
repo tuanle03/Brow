@@ -102,6 +102,71 @@ final class LiveWorkTests: XCTestCase {
     }
 
     /// A dev server never ends, and must not keep the session at work forever.
+    private let agentTask: [String: Any] = ["background_tasks": [
+        ["id": "a1", "type": "subagent", "status": "running", "description": "Look around", "agent_type": "Explore"],
+    ]]
+
+    /// The agent's end can arrive before the prompt that goes on with its result.
+    func testWorkThatWaitedForAgentsIsTimedAsOne() throws {
+        try send("UserPromptSubmit", ["prompt": "Review it"])  // 1 s
+        try send("Stop", agentTask)
+        clock = 60
+        try send("SubagentStop", ["agent_id": "a1"])
+        try send("UserPromptSubmit", ["prompt": "<task-notification>done</task-notification>"])
+        clock = 70
+        try send("Stop")  // 71 s
+        XCTAssertEqual(session.work.lastTurn, 70)
+
+        // A background command that ends later is new work.
+        clock = 3_000
+        try send("UserPromptSubmit", ["prompt": "<task-notification>done</task-notification>"])  // 3001 s
+        try send("Stop")
+        XCTAssertEqual(session.work.lastTurn, 1)
+    }
+
+    /// Claude Code runs agents of its own once a turn is over.
+    func testAnAgentThatEndsAfterTheTurnChangesNothing() throws {
+        try send("SubagentStop", ["agent_id": "internal"])
+        XCTAssertNil(model.state.sessionsByID["s1"], "it does not bring up an unknown session")
+        try send("UserPromptSubmit", ["prompt": "x"])
+        try send("Stop")
+        let ended = session.updatedAt
+        try send("SubagentStop", ["agent_id": "internal"])
+        XCTAssertEqual(session.phase, .completed)
+        XCTAssertEqual(session.updatedAt, ended)
+    }
+
+    func testTheLastAgentsRequestDoesNotKeepTheSessionRunning() throws {
+        try send("UserPromptSubmit", ["prompt": "x"])
+        let ask = UUID().uuidString
+        try send("PermissionRequest", bash("rm x").merging(["agent_id": "a1"]) { $1 }, askID: ask)
+        try send("Stop", agentTask)
+        try send("SubagentStop", ["agent_id": "a1"])
+        XCTAssertEqual(session.phase, .waitingForApproval)
+        model.ingest([.actionableStateResolved(ActionableStateResolved(
+            sessionID: "s1", summary: "Working", timestamp: Date(timeIntervalSince1970: clock + 1), askID: ask
+        ))])
+        XCTAssertEqual(session.phase, .completed)
+    }
+
+    func testCompactingKeepsRequestsAndProgress() throws {
+        try send("UserPromptSubmit", ["prompt": "x"])
+        try send("PostToolUse", [
+            "tool_name": "TaskCreate", "tool_input": ["subject": "Port it"],
+            "tool_response": ["task": ["id": "1", "subject": "Port it"]],
+        ])
+        try send("PermissionRequest", bash("rm x").merging(["agent_id": "a1"]) { $1 })
+        try send("SessionStart", ["source": "compact"])
+        XCTAssertEqual(session.phase, .waitingForApproval)
+        XCTAssertEqual(session.asks.count, 1)
+        XCTAssertEqual(session.progressCount, "0/1")
+        XCTAssertNotNil(session.work.turnStartedAt)
+
+        try send("SessionStart", ["source": "clear"])
+        XCTAssertEqual(session.asks.count, 1, "its hook still waits")
+        XCTAssertNil(session.progressCount)
+    }
+
     func testABackgroundCommandDoesNotHoldTheTurnOpen() throws {
         try send("UserPromptSubmit", ["prompt": "Start it"])
         try send("Stop", ["background_tasks": [

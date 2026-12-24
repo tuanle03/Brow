@@ -108,6 +108,30 @@ final class HookRoundTripTests: XCTestCase {
         XCTAssertFalse(bridge.lastEvent?.rawJSON.contains("tool_response") ?? true)
     }
 
+    /// Claude Code reports a command only when it is done, which can take hours.
+    func testACommandStartedFromTheTerminalTakesTheRequestAway() async throws {
+        let command = "sleep 20 && echo 'it is done'"
+        let request = try hook("PermissionRequest", ["tool_name": "Bash", "tool_input": ["command": command]])
+        try await wait("the request") { !self.waiting.isEmpty }
+        // This process stands in for Claude Code: it started the hook as well.
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        shell.arguments = ["-c", "true && eval '\(command.replacingOccurrences(of: "'", with: #"'"'"'"#))' < /dev/null"]
+        shell.standardOutput = FileHandle.nullDevice
+        try shell.run()
+        defer { shell.terminate() }
+        try await wait("the request to go away") { self.waiting.isEmpty }
+        _ = await request.result()
+    }
+
+    func testOnlyTheSameCommandCounts() {
+        let line = #"/bin/zsh -c source snapshot.sh && eval 'git commit -m "it'"'"'s"' < /dev/null"#
+        XCTAssertTrue(CommandProbe.matches(commandLine: line, command: #"git commit -m "it's""#))
+        XCTAssertFalse(CommandProbe.matches(commandLine: line, command: "commit"))
+        XCTAssertFalse(CommandProbe.matches(commandLine: line, command: "git push"))
+        XCTAssertFalse(CommandProbe.matches(commandLine: line, command: "…"))
+    }
+
     func testWithoutBrowTheHookSaysNothing() async throws {
         bridge.stop()
         let (output, code) = await try hook("PermissionRequest", call).result()
@@ -137,8 +161,22 @@ final class HookRoundTripTests: XCTestCase {
         XCTAssertEqual(AIAppModel.shared.activities.items.first?.state, .failed)
     }
 
-    func testRunWorksWithoutBrow() async throws {
+    func testKillingRunEndsTheCommand() async throws {
+        let running = try run(["run", "--", "sleep", "30"])
+        try await wait("the activity") { !AIAppModel.shared.activities.items.isEmpty }
+        // The command itself starts right after the first report.
+        try await Task.sleep(for: .milliseconds(300))
+        running.process.terminate()
+        let (_, code) = await running.result()
+        XCTAssertEqual(code, SIGTERM)
+        XCTAssertEqual(running.process.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(AIAppModel.shared.activities.items.first?.state, .failed)
+    }
+
+    func testAScriptGoesOnWithoutBrow() async throws {
         bridge.stop()
+        let show = await try run(["show", "x", "Deploying"]).result()
+        XCTAssertEqual(show.code, 0)
         let (output, code) = await try run(["run", "--", "echo", "hi"]).result()
         XCTAssertEqual(output, "hi\n")
         XCTAssertEqual(code, 0)

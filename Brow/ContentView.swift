@@ -33,6 +33,8 @@ struct ContentView: View {
     @State private var viewBeforeAttention: NotchViews?
     /// Whether that opened the panel, or it was open already.
     @State private var openedForAttention = false
+    /// When the open panel last changed what its AI tab shows.
+    @State private var surfaceShownAt = Date.distantPast
 
     /// External-display HUDs carry the UUID of the screen under the pointer;
     /// every other sneak peek has no target and shows on all screens.
@@ -442,6 +444,11 @@ struct ContentView: View {
         }
         .onChange(of: vm.notchState) { _, state in
             if state == .closed { panelClosed() }
+            surfaceShownAt = Date()
+        }
+        .onChange(of: currentIslandSurface) { surfaceShownAt = Date() }
+        .onChange(of: AIAppModel.shared.isDrafting) { _, isDrafting in
+            if !isDrafting { draftEnded() }
         }
         .onChange(of: claudeStore.recentlyResolved.first?.id) { _, newID in
             handleDecisionResolved(newID)
@@ -700,7 +707,7 @@ struct ContentView: View {
     /// Opens on the display in use when the alert came. The others show it in the
     /// closed island.
     private func openForAttention() {
-        guard attention.wantsPanel, !Defaults[.showOnAllDisplays] || attention.screenUUID == vm.screenUUID else { return }
+        guard attention.wantsPanel, attention.screenUUID == vm.screenUUID else { return }
         if viewBeforeAttention == nil { viewBeforeAttention = coordinator.currentView }
         withAnimation(.smooth) { coordinator.currentView = .ai }
         if vm.notchState == .closed {
@@ -722,6 +729,17 @@ struct ContentView: View {
         }
     }
 
+    /// The panel was held open for a text that is now sent or deleted.
+    private func draftEnded() {
+        guard vm.notchState == .open, !attention.wantsPanel else { return }
+        if viewBeforeAttention != nil {
+            closeAfterAttention()
+        } else if !vm.isMouseHovering() {
+            // Long enough to start over.
+            handleHover(false, after: .seconds(1.5))
+        }
+    }
+
     private func restoreView() {
         if let view = viewBeforeAttention, coordinator.currentView == .ai {
             withAnimation(.smooth) { coordinator.currentView = view }
@@ -732,7 +750,9 @@ struct ContentView: View {
 
     private func panelClosed() {
         // The panel opens with a finished turn only until the user has seen it.
-        if coordinator.currentView == .ai, case let .completionCard(sessionID) = currentIslandSurface,
+        // One that came up as the panel closed was not seen.
+        if coordinator.currentView == .ai, Date().timeIntervalSince(surfaceShownAt) > 1,
+           case let .completionCard(sessionID) = currentIslandSurface,
            let session = AIAppModel.shared.state.sessionsByID[sessionID] {
             AIAppModel.shared.dismissCompletion(session)
         }
@@ -806,7 +826,7 @@ struct ContentView: View {
 
     // MARK: - Hover Management
 
-    private func handleHover(_ hovering: Bool) {
+    private func handleHover(_ hovering: Bool, after delay: Duration = .milliseconds(180)) {
         if coordinator.firstLaunch { return }
         hoverTask?.cancel()
         
@@ -837,7 +857,7 @@ struct ContentView: View {
             }
         } else {
             hoverTask = Task {
-                try? await Task.sleep(for: .milliseconds(180))
+                try? await Task.sleep(for: delay)
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {

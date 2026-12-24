@@ -36,6 +36,15 @@ final class ClaudeHookInstallCommandTests: XCTestCase {
         XCTAssertTrue(ClaudeCodeHookInstaller.isUpToDate(settings))
     }
 
+    func testUpdatingKeepsAHookInTheSameEntry() {
+        let ours = ["type": "command", "command": ClaudeCodeHookInstaller.currentHookCommand]
+        let theirs = ["type": "command", "command": "say done"]
+        var settings: ClaudeCodeHookInstaller.Settings = ["hooks": ["Stop": [["matcher": "*", "hooks": [ours, theirs]]]]]
+        ClaudeCodeHookInstaller.attachOurHook(to: &settings, binaryPath: ManagedHookBinary.installedURL.path)
+        let commands = command(settings, "Stop").compactMap { $0["command"] as? String }
+        XCTAssertEqual(commands.sorted(), [ClaudeCodeHookInstaller.currentHookCommand, "say done"].sorted())
+    }
+
     /// Nothing Brow only listens to may slow Claude Code down, and a request must
     /// be able to wait for the user longer than Claude Code's ten minutes.
     func testReportsRunBesideTheAgentAndRequestsWait() {

@@ -86,6 +86,25 @@ final class RequestQueueTests: XCTestCase {
         return call
     }
 
+    func testTheNextToolMeansTheRequestWasTurnedDownInTheTerminal() async throws {
+        func call(_ command: String, agent: String? = nil) throws -> ToolUsePayload {
+            var object: [String: Any] = ["session_id": "s1", "tool_name": "Bash", "tool_input": ["command": command]]
+            object["agent_id"] = agent
+            return try JSONDecoder().decode(ToolUsePayload.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        let request = await ask(payload(command: "rm x"))
+        let fetch = await ask(payload("WebFetch"))
+        let later = Date().addingTimeInterval(5)
+        store.withdraw(overtakenBy: try call("ls"))
+        store.withdraw(overtakenBy: try call("rm x"), now: later)
+        store.withdraw(overtakenBy: try call("ls", agent: "a1"), now: later)
+        XCTAssertEqual(store.pending.map(\.id), [request.id, fetch.id], "too fresh, its own report, another agent")
+        store.withdraw(overtakenBy: try call("ls"), now: later)
+        XCTAssertEqual(store.pending.map(\.id), [fetch.id], "fetches run side by side")
+        store.withdraw(fetch.id)
+        for request in [request, fetch] { _ = await request.answer.value }
+    }
+
     func testTheEndOfATurnTakesOnlyTheMainAgentsRequests() async {
         let main = await ask(payload())
         let agent = await ask(payload(agent: "a1"))
@@ -99,21 +118,62 @@ final class RequestQueueTests: XCTestCase {
         for request in [main, agent, other] { _ = await request.answer.value }
     }
 
-    func testShortcutsAnswerTheOldestRequest() async {
+    /// The keys belong to the app in front unless a card can be seen.
+    func testShortcutsAnswerOnlyTheRequestOnScreen() async {
+        var isOn: Bool?
+        let attention = AttentionCenter { isOn = $0 }
+        attention.start(store: store)
+        let allow = { attention.answerByShortcut { $0.decideByShortcut($1, as: .allow) } }
         let first = await ask(payload(command: "first"))
         let second = await ask(payload(command: "second"))
-        store.decideHead(as: .allow)
+        XCTAssertEqual(isOn, false)
+        allow()
+        XCTAssertEqual(store.pending.count, 2, "nothing is on screen")
+
+        let (panel, otherPanel) = (UUID(), UUID())
+        attention.cardAppeared(panel, request: first.id)
+        attention.cardAppeared(otherPanel, request: first.id)
+        XCTAssertEqual(isOn, true)
+        allow()
         XCTAssertEqual(store.pending.map(\.id), [second.id])
-        store.decideHead(as: .deny())
-        _ = await first.answer.value
-        let answer = await second.answer.value
-        XCTAssertEqual(behavior(answer), "deny")
+        allow()
+        XCTAssertEqual(store.pending.map(\.id), [second.id], "the next card is not up yet")
+
+        attention.cardDisappeared(panel)
+        XCTAssertEqual(isOn, true)
+        attention.cardDisappeared(otherPanel)
+        XCTAssertEqual(isOn, false)
+        store.withdraw(second.id)
+        for request in [first, second] { _ = await request.answer.value }
+    }
+
+    func testARequestOpensOnOneDisplayThatShowsAnIsland() {
+        let all = ["built-in", "left", "right"]
+        func display(_ pointer: String?, _ enabled: Set<String>) -> String? {
+            AttentionCenter.display(withPointer: pointer, main: "built-in", all: all, enabled: enabled)
+        }
+        XCTAssertEqual(display("left", ["built-in", "left"]), "left")
+        XCTAssertEqual(display("right", ["built-in", "left"]), "built-in")
+        XCTAssertEqual(display("built-in", ["right", "unplugged"]), "right")
+        XCTAssertNil(display("left", ["unplugged"]))
+    }
+
+    /// Claude Code reports a question with its answers and a plan without its text.
+    func testQuestionsAndPlansAnsweredInTheTerminalGoAway() async throws {
+        for (tool, input) in [("AskUserQuestion", #"{"answers":{"Red?":"Yes"}}"#), ("ExitPlanMode", "{}")] {
+            let request = await ask(payload(tool))
+            let json = #"{"session_id":"s1","tool_name":"\#(tool)","tool_input":\#(input)}"#
+            store.withdraw(finished: try JSONDecoder().decode(ToolUsePayload.self, from: Data(json.utf8)))
+            XCTAssertTrue(store.pending.isEmpty, tool)
+            store.withdraw(request.id)
+            _ = await request.answer.value
+        }
     }
 
     func testAQuestionCannotBeAllowedByShortcut() async {
         let question = await ask(payload("AskUserQuestion"))
-        store.decideHead(as: .allow)
-        store.allowHeadLastingly()
+        store.decideByShortcut(question.id, as: .allow)
+        store.allowLastinglyByShortcut(question.id)
         XCTAssertEqual(store.pending.count, 1)
         store.withdraw(question.id)
         _ = await question.answer.value
@@ -126,7 +186,7 @@ final class RequestQueueTests: XCTestCase {
             rules: [.init(toolName: "Bash", ruleContent: "npm test:*")], mode: nil
         )
         let request = await ask(payload(suggestions: [mode, rule]))
-        store.allowHeadLastingly()
+        store.allowLastinglyByShortcut(request.id)
         _ = await request.answer.value
         XCTAssertEqual(store.recentlyResolved.first?.outcome, .decided(.allowWith(rule)))
     }
@@ -135,7 +195,9 @@ final class RequestQueueTests: XCTestCase {
         let store = ClaudeCodeStore(rules: [
             PermissionRule(toolName: "Bash", argMatcher: "git status", decision: .allow),
             PermissionRule(toolName: "AskUserQuestion", argMatcher: nil, decision: .allow),
+            PermissionRule(toolName: "ExitPlanMode", argMatcher: nil, decision: .allow),
         ])
+        XCTAssertNil(store.savedDecision(for: payload("ExitPlanMode")), "nor approve a plan")
         XCTAssertEqual(store.savedDecision(for: payload(command: "git status -s")), .allow)
         XCTAssertNil(store.savedDecision(for: payload(command: "git push")))
         XCTAssertNil(store.savedDecision(for: payload("AskUserQuestion")), "a rule cannot answer a question")

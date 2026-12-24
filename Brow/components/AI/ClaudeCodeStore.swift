@@ -34,8 +34,8 @@ final class ClaudeCodeStore: ObservableObject {
 
     /// The decision a saved rule makes for this request, if one does.
     func savedDecision(for payload: PermissionRequestPayload) -> ApprovalDecision? {
-        // Only the user can answer a question.
-        guard payload.toolName != "AskUserQuestion" else { return nil }
+        // Only the user can answer a question or approve a plan.
+        guard !["AskUserQuestion", "ExitPlanMode"].contains(payload.toolName) else { return nil }
         return rules.first { $0.matches(payload) }.map { $0.decision == .allow ? .allow : .deny() }
     }
 
@@ -68,20 +68,19 @@ final class ClaudeCodeStore: ObservableObject {
         settle(id, outcome: .decided(decision), answer: decision)
     }
 
-    /// Answers the request on screen.
-    func decideHead(as decision: ApprovalDecision) {
-        guard let head = pending.first else { return }
-        // "Yes" is no answer to a question.
-        if head.toolName == "AskUserQuestion", decision != .deny() { return }
-        decide(head.id, as: decision)
+    /// The answer of a shortcut. "Yes" is no answer to a question.
+    func decideByShortcut(_ id: UUID, as decision: ApprovalDecision) {
+        guard let approval = pending.first(where: { $0.id == id }) else { return }
+        if approval.toolName == "AskUserQuestion", decision != .deny() { return }
+        decide(id, as: decision)
     }
 
-    /// Allows the request on screen with the first lasting rule Claude Code
-    /// suggests, or just this once if it suggests none.
-    func allowHeadLastingly() {
-        guard let head = pending.first else { return }
-        let rule = head.suggestions.first { $0.type == "addRules" || $0.type == "addDirectories" }
-        decideHead(as: rule.map(ApprovalDecision.allowWith) ?? .allow)
+    /// Allows with the first lasting rule Claude Code suggests, or just this once
+    /// if it suggests none.
+    func allowLastinglyByShortcut(_ id: UUID) {
+        let rule = pending.first { $0.id == id }?.suggestions
+            .first { $0.type == "addRules" || $0.type == "addDirectories" }
+        decideByShortcut(id, as: rule.map(ApprovalDecision.allowWith) ?? .allow)
     }
 
     /// Claude Code takes the answers as an edited tool input: the original one
@@ -103,11 +102,26 @@ final class ClaudeCodeStore: ObservableObject {
     /// A tool call that was waiting has run or failed, so it was answered in the
     /// terminal. Claude Code leaves the hook running in that case.
     func withdraw(finished call: ToolUsePayload) {
+        // A question comes back with its answers and a plan without its text. An
+        // agent asks only one of them at a time.
+        let changesInput = ["AskUserQuestion", "ExitPlanMode"].contains(call.toolName)
         let match = pending.first {
-            $0.sessionID == call.sessionID && $0.agentID == call.agentID
-                && $0.toolName == call.toolName && $0.toolInput == (call.toolInput ?? [:])
+            $0.sessionID == call.sessionID && $0.agentID == call.agentID && $0.toolName == call.toolName
+                && (changesInput || $0.toolInput == (call.toolInput ?? [:]))
         }
         if let match { withdraw(match.id) }
+    }
+
+    /// Claude Code runs tools that change something one after another. When an agent
+    /// starts the next one, the user has turned the earlier request down in the
+    /// terminal. The reports come in no strict order, so a fresh request is safe.
+    func withdraw(overtakenBy call: ToolUsePayload, now: Date = Date()) {
+        let oneByOne = ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "AskUserQuestion", "ExitPlanMode"]
+        for approval in pending where approval.sessionID == call.sessionID && approval.agentID == call.agentID
+            && oneByOne.contains(approval.toolName) && now.timeIntervalSince(approval.receivedAt) > 2
+            && (approval.toolName != call.toolName || approval.toolInput != (call.toolInput ?? [:])) {
+            withdraw(approval.id)
+        }
     }
 
     /// The main agent's turn (nil) or a subagent is over, and with it whatever
@@ -231,14 +245,17 @@ enum ApprovalDecision: Equatable {
     /// `hookSpecificOutput.decision.{behavior, updatedPermissions}`. `.ask`
     /// returns an empty body so Claude Code falls back to its native dialog.
     func hookOutputJSON(for approval: PendingApproval) -> String {
+        var allowing: [String: Any] = ["behavior": "allow"]
+        // Without its input an approved plan goes on waiting in the terminal.
+        if approval.toolName == "ExitPlanMode" {
+            allowing["updatedInput"] = approval.toolInput.mapValues(\.foundationObject)
+        }
         switch self {
         case .allow:
-            return Self.responseJSON(decision: ["behavior": "allow"])
+            return Self.responseJSON(decision: allowing)
         case .allowWith(let suggestion):
-            return Self.responseJSON(decision: [
-                "behavior": "allow",
-                "updatedPermissions": [suggestion.asResponseDict],
-            ])
+            allowing["updatedPermissions"] = [suggestion.asResponseDict]
+            return Self.responseJSON(decision: allowing)
         case .allowWithInput(let updatedInput):
             return Self.responseJSON(decision: [
                 "behavior": "allow",
