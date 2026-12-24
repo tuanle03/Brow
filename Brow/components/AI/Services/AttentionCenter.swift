@@ -35,10 +35,17 @@ final class AttentionCenter: ObservableObject {
     private var requestWantsPanel = false { didSet { updatePanel() } }
     private var finishedWantsPanel = false { didSet { updatePanel() } }
     private var finishedTask: Task<Void, Never>?
+    private let peekTime: Duration
+    /// A limit that was reached while something else is shown.
+    private var nextLimit: FinishedPeek?
     private var subscriptions: Set<AnyCancellable> = []
 
-    init(enableShortcuts: @escaping (Bool) -> Void = AttentionCenter.registerShortcuts) {
+    init(
+        enableShortcuts: @escaping (Bool) -> Void = AttentionCenter.registerShortcuts,
+        peekTime: Duration = .seconds(6)
+    ) {
         self.enableShortcuts = enableShortcuts
+        self.peekTime = peekTime
     }
 
     func start(store: ClaudeCodeStore = .shared) {
@@ -130,7 +137,7 @@ final class AttentionCenter: ObservableObject {
                 title: session.spotlightWorkspaceName,
                 detail: session.failure.map { String(localized: "stopped: \($0)") }
                     ?? time.map { String(localized: "is done after \($0)") } ?? String(localized: "is done"),
-                failed: session.failure != nil
+                kind: session.failure == nil ? .done : .failed
             ))
         }
     }
@@ -139,29 +146,42 @@ final class AttentionCenter: ObservableObject {
         announce(FinishedPeek(
             title: activity.title,
             detail: activity.detail ?? (activity.state == .failed ? String(localized: "failed") : String(localized: "is done")),
-            failed: activity.state == .failed
+            kind: activity.state == .failed ? .failed : .done
         ))
     }
 
     private func announce(_ peek: FinishedPeek) {
         guard Defaults[.aiFinishedStyle] != .off else { return }
         AISoundEffects.play(.notification)
+        show(peek, asPanel: Defaults[.aiFinishedStyle] == .panel)
+    }
+
+    /// Good to know, but nothing to do about it right now: no panel and no sound.
+    func limitReached(_ warning: UsageWarning) {
+        let peek = FinishedPeek(title: warning.title, detail: warning.detail, kind: .limit)
+        if finished == nil, !finishedWantsPanel { show(peek, asPanel: false) } else { nextLimit = peek }
+    }
+
+    private func show(_ peek: FinishedPeek, asPanel: Bool) {
+        if let finished, finished.kind == .limit { nextLimit = finished }
         screenUUID = Self.screenInUse
         finishedTask?.cancel()
-        let asPanel = Defaults[.aiFinishedStyle] == .panel
         finished = asPanel ? nil : peek
         finishedWantsPanel = asPanel
         if asPanel { alerts += 1 }
-        finishedTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(6))
-            guard !Task.isCancelled else { return }
-            self?.dismissFinished()
+        finishedTask = Task { [weak self, peekTime] in
+            try? await Task.sleep(for: peekTime)
+            guard !Task.isCancelled, let self else { return }
+            let next = nextLimit
+            dismissFinished()
+            if let next { show(next, asPanel: false) }
         }
     }
 
     func dismissFinished() {
         finishedTask?.cancel()
         finished = nil
+        nextLimit = nil
         finishedWantsPanel = false
     }
 

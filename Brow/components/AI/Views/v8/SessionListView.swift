@@ -31,6 +31,7 @@ struct SessionListView: View {
     private func list(now: Date) -> some View {
         let sections = model.islandSessionSections(group: group, sort: sort, now: now)
             .filter { !$0.sessions.isEmpty }
+        let accounts = model.usage.current(at: now)
         let showsAgent = Set(sections.flatMap { $0.sessions.map(\.tool) }).count > 1
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -55,18 +56,24 @@ struct SessionListView: View {
                     SessionRowView(session: session, now: now, showsAgent: showsAgent, onJump: onJump)
                 }
             }
+            if !accounts.isEmpty {
+                sectionHeader(String(localized: "Usage limits")).padding(.top, 12)
+                UsageLimitsView(accounts: accounts)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 6)
     }
 
-    private func sectionHeader(_ title: String, count: Int) -> some View {
+    private func sectionHeader(_ title: String, count: Int? = nil) -> some View {
         HStack(spacing: 6) {
             Text(title)
                 .fontWeight(.semibold)
-            Text("\(count)")
-                .monospacedDigit()
-                .opacity(0.75)
+            if let count {
+                Text("\(count)")
+                    .monospacedDigit()
+                    .opacity(0.75)
+            }
         }
         .font(.system(size: 11))
         .foregroundStyle(V6Palette.paper.opacity(0.65))

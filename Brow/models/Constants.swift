@@ -162,6 +162,9 @@ extension Defaults.Keys {
     static let aiSoundEffectsEnabled = Key<Bool>("aiSoundEffectsEnabled", default: false)
     /// How a finished Claude Code turn is announced.
     static let aiFinishedStyle = Key<FinishedStyle>("aiFinishedStyle", default: .pill)
+    /// The last known limits of each Claude account, for the time after a restart.
+    static let aiUsageLimits = Key<[AccountUsage]>("aiUsageLimits", default: [])
+    static let aiLimitWarnings = Key<Bool>("aiLimitWarnings", default: true)
     /// Optional Lottie animation shown in the closed notch when no music is
     /// playing. Picks from the same `customVisualizers` library; nil = no
     /// idle activity (fall back to existing `BrowFaceAnimation` behavior).

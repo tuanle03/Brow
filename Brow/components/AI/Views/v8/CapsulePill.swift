@@ -52,7 +52,7 @@ struct CapsulePill: View {
                     ClosedSpectrum()
                 }
             case let .finished(peek):
-                FinishedMark(failed: peek.failed)
+                FinishedMark(kind: peek.kind)
                 HugWidth(max: 320) { Text(peek.title).fontWeight(.semibold) + Text(" \(peek.detail)") }
             case .mascot:
                 BrowMascot(state: mascotState, size: min(16, height - 6)).frame(width: 24, height: height)

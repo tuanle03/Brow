@@ -24,6 +24,7 @@ final class HookRoundTripTests: XCTestCase {
         bridge.stop()
         AIAppModel.shared.state.sessionsByID[sessionID] = nil
         AIAppModel.shared.activities = ActivityList()
+        AIAppModel.shared.usage = UsageLimits()
         AttentionCenter.shared.dismissFinished()
     }
 
@@ -48,12 +49,14 @@ final class HookRoundTripTests: XCTestCase {
         }
     }
 
-    private func run(_ arguments: [String], input: [String: Any]? = nil) throws -> Running {
+    private func run(
+        _ arguments: [String], input: [String: Any]? = nil, environment: [String: String] = [:]
+    ) throws -> Running {
         let process = Process()
         let (stdin, stdout) = (Pipe(), Pipe())
         process.executableURL = try XCTUnwrap(ManagedHookBinary.bundledURL)
         process.arguments = arguments
-        process.environment = ["BROW_PORT": "\(port)", "PATH": "/bin:/usr/bin"]
+        process.environment = ["BROW_PORT": "\(port)", "PATH": "/bin:/usr/bin"].merging(environment) { $1 }
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
@@ -137,6 +140,23 @@ final class HookRoundTripTests: XCTestCase {
         let (output, code) = await try hook("PermissionRequest", call).result()
         XCTAssertEqual(output, "")
         XCTAssertEqual(code, 0)
+    }
+
+    // MARK: - Usage limits
+
+    func testTheStatusLineReportsTheLimits() async throws {
+        let resets = Int(Date().addingTimeInterval(3_600).timeIntervalSince1970)
+        let input: [String: Any] = [
+            "session_id": sessionID, "rate_limits": ["five_hour": ["used_percentage": 82, "resets_at": resets]],
+        ]
+        let (output, code) = await try run(["--limits"], input: input, environment: ["CLAUDE_CONFIG_DIR": "/x/work"]).result()
+        XCTAssertEqual(output, "")
+        XCTAssertEqual(code, 0)
+        let account = try XCTUnwrap(AIAppModel.shared.usage.current(at: .now).first)
+        XCTAssertEqual(account.name, "work")
+        XCTAssertEqual(account.fiveHours?.used, 82)
+        XCTAssertEqual(AttentionCenter.shared.finished?.kind, .limit)
+        XCTAssertNil(session, "A status line is no session event")
     }
 
     // MARK: - brow

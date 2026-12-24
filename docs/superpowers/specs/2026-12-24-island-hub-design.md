@@ -45,12 +45,15 @@ Someone who runs several Claude Code sessions at once, mostly in tmux, on a notc
 - **C. Depth.** What each session is doing now, task progress, subagents, background commands, how long the turn took. Reply from the notch.
 - **D. Hub.** `brow` command line tool: any script, build or cron job can put its progress in the island.
 
+**Second step (approved by the user on 2026-12-24)**
+
+- **E. Limits.** The 5-hour and weekly limits of each account, see section 5.
+
 **Next, in this order**
 
-1. The 5-hour and weekly limits. Only the status line receives them, so this means wrapping the user's own `statusLine` command, with consent, for each account.
-2. Next meeting with a Join button, from the calendar access Brow already has.
-3. Going through waiting requests with one shortcut and no mouse.
-4. Apple's Live Activities on macOS 27.3 and later.
+1. Next meeting with a Join button, from the calendar access Brow already has.
+2. Going through waiting requests with one shortcut and no mouse.
+3. Apple's Live Activities on macOS 27.3 and later.
 
 **Not planned:** reading other apps' notifications, a plugin runtime, an agent orchestrator, chat.
 
@@ -100,6 +103,19 @@ The done card has a reply field when the session runs in tmux or iTerm2. The tex
 
 Activities can only display. They cannot approve anything, links must be `http` or `https`, and at most 20 are kept. A running one that has not been heard from for 30 minutes is dropped.
 
+### Usage limits
+
+Off until the user turns it on in Settings, because it changes their status line command.
+
+- Claude Code tells the limits to the `statusLine` command and to nothing else (documentation, and live with 2.1.354). Brow wraps that command: it hands a copy of the input to `BrowAgentHook --limits` in the background and then runs the user's command with the same input. Output and exit code stay the same, also when Brow is missing or hangs. Turning it off, or uninstalling the hooks, restores the command.
+- Someone without a status line gets one that prints nothing. Claude Code then no longer shows its "? for shortcuts" hint.
+- An account is a configuration folder (`CLAUDE_CONFIG_DIR`). Accounts can share one `settings.json`.
+- Sessions report whenever their status line is drawn, with the numbers of their last answer. Within a window a lower number counts only if that session has had a new answer since its last report.
+- The session list ends with one line per account. A window that ended shows "has reset" until the next report.
+- At 80% and at 95% the closed island says so once per window, without a sound and without opening the panel.
+- Only the percentages, reset times, session id, waiting time and configuration folder are sent to Brow, on this Mac.
+- Not covered: the spend limit of a Claude apps gateway, and projects that set a status line of their own.
+
 ## 6. Constraints
 
 - `ClaudeCodeStore` keeps the connection to the waiting hook; `SessionState` stays a pure reducer.
@@ -115,6 +131,7 @@ Activities can only display. They cannot approve anything, links must be `http` 
 | Closing the request/mirror gap | One identity through both | Moving the queue into the reducer: larger change, same result |
 | Live state | Hooks | Polling `claude agents --json`, which starts a process per account |
 | Replying | Typing into the pane | A blocking `Stop` hook, which would hold every turn open |
+| Reading the limits | A copy of the status line's input | Asking Anthropic's API with Claude Code's own token, which is not Brow's to use |
 | Integrations | Command line tool over the existing port | URL scheme (any web page can open one), XPC, plugins |
 
 ## 8. Plan

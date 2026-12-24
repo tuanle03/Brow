@@ -140,6 +140,7 @@ enum ClaudeCodeHookInstaller {
     static func uninstall() throws {
         try mutateSettings { settings in
             detachOurHook(from: &settings)
+            StatusLineTap.detach(from: &settings)
         }
         removeLegacyHookScript()
     }
@@ -166,13 +167,13 @@ enum ClaudeCodeHookInstaller {
 
     typealias Settings = [String: Any]
 
-    private static func mutateSettings(_ change: (inout Settings) -> Void) throws {
+    static func mutateSettings(_ change: (inout Settings) throws -> Void) throws {
         var settings = try loadSettings()
-        change(&settings)
+        try change(&settings)
         try writeSettings(settings)
     }
 
-    private static func loadSettings() throws -> Settings {
+    static func loadSettings() throws -> Settings {
         let path = claudeSettingsPath
         let fm = FileManager.default
         guard fm.fileExists(atPath: path) else { return [:] }

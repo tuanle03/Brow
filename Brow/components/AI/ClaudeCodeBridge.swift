@@ -1,9 +1,11 @@
 import Foundation
 import Network
 import Combine
+import Defaults
 
-/// Listens on localhost for Claude Code hook events (`POST /event`) and for
-/// activities other programs want to show (`POST /activity`).
+/// Listens on localhost for Claude Code hook events (`POST /event`), the limits of
+/// its accounts (`POST /limits`) and activities other programs want to show
+/// (`POST /activity`).
 ///
 /// Bound to 127.0.0.1, so nothing off this machine reaches it. A web page open in
 /// the user's browser could, which is why requests a browser makes are refused.
@@ -204,6 +206,15 @@ final class ClaudeCodeBridge: ObservableObject {
             case .updated:
                 break
             }
+            return .ok(jsonBody: "{}")
+        case ("POST", "/limits"):
+            guard let report = try? JSONDecoder().decode(UsageReport.self, from: request.body) else {
+                return .badRequest("Could not parse limits JSON")
+            }
+            let model = AIAppModel.shared
+            let warning = model.usage.apply(report, now: Date())
+            if Defaults[.aiUsageLimits] != model.usage.accounts { Defaults[.aiUsageLimits] = model.usage.accounts }
+            if let warning, Defaults[.aiLimitWarnings] { AttentionCenter.shared.limitReached(warning) }
             return .ok(jsonBody: "{}")
         case ("GET", "/healthz"):
             return .ok(jsonBody: #"{"ok":true}"#)

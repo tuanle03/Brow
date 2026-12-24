@@ -5,7 +5,7 @@ import Observation
 enum ClosedPillContent: Hashable {
     /// A session needs the user. The only content that takes the whole pill.
     case attention(sessionID: String)
-    /// Something just ended. Takes the pill for a few seconds.
+    /// Something just ended, or a limit is close. Takes the pill for a few seconds.
     case finished(FinishedPeek)
     /// Music on the left, running sessions and activities on the right. At least
     /// one of them is there.
@@ -19,7 +19,9 @@ struct FinishedPeek: Hashable {
     var sessionID: String?
     var title: String
     var detail: String
-    var failed = false
+    var kind = Kind.done
+
+    enum Kind { case done, failed, limit }
 }
 
 /// The `@Observable` owner of the `SessionState` reducer: what the UI shows about
@@ -66,6 +68,10 @@ final class AIAppModel {
     var waitingCount: Int {
         waitingSessions.reduce(0) { $0 + max(1, $1.asks.count) }
     }
+
+    // MARK: - Limits of the Claude accounts
+
+    var usage = UsageLimits()
 
     // MARK: - Activities of other programs
 
