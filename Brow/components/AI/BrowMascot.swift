@@ -14,8 +14,8 @@ import Defaults
 /// - `.attention` while the FIFO queue has at least one pending request.
 /// - `.approved` / `.denied` flash briefly after the user resolves an entry.
 ///
-/// All animation phases are driven by `TimelineView` so the view continues
-/// to animate even when the parent isn't redrawing for other reasons.
+/// Only `.working` and `.attention` move. The others stand still: drawing them
+/// over and over took a tenth of a CPU core for a motion nobody could see.
 struct BrowMascot: View {
     var state: MascotState
     var pendingCount: Int = 0
@@ -35,7 +35,7 @@ struct BrowMascot: View {
                 .frame(width: size + 14, height: size + 14)
                 .overlay(alignment: .topTrailing) { badge }
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isMoving)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate
                 let phase = animationPhase(at: t)
 
@@ -247,15 +247,15 @@ struct BrowMascot: View {
 
     // MARK: - Animation phases
 
+    private var isMoving: Bool { state == .working || state == .attention }
+
     private struct AnimationPhase {
-        let breathe: CGFloat   // 0...1, slow sinusoid for idle
         let bounce: CGFloat    // -1...1, faster sinusoid for working/attention
         let glow: CGFloat      // 0...1, glow pulse for attention
     }
 
     private func animationPhase(at time: TimeInterval) -> AnimationPhase {
         AnimationPhase(
-            breathe: CGFloat(0.5 + 0.5 * sin(time * 2 * .pi / 3.0)),
             bounce:  CGFloat(sin(time * 2 * .pi / (state == .attention ? 0.5 : 0.9))),
             glow:    CGFloat(0.5 + 0.5 * sin(time * 2 * .pi / 0.8))
         )
@@ -263,7 +263,6 @@ struct BrowMascot: View {
 
     private func scale(phase: AnimationPhase) -> CGFloat {
         switch state {
-        case .idle:       return 1.0 + 0.02 * phase.breathe
         case .working:    return 1.0 + 0.04 * abs(phase.bounce)
         case .attention:  return 1.0 + 0.08 * abs(phase.bounce)
         default:          return 1.0
