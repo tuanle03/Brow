@@ -26,7 +26,9 @@ struct SessionRowView: View {
     /// A session that finished a while ago is as quiet as an idle one, which
     /// leaves color to the rows that are working or need the user.
     private var tint: Color {
-        session.isStaleCompleted(now: now) ? IslandStatus.idle : IslandStatus.tint(for: session.phase)
+        if session.isStaleCompleted(now: now) { return IslandStatus.idle }
+        if session.failure != nil, session.phase == .completed { return IslandStatus.waitingForApproval }
+        return IslandStatus.tint(for: session.phase)
     }
 
     var body: some View {
@@ -46,7 +48,6 @@ struct SessionRowView: View {
         .padding(.vertical, 7)
         .padding(.horizontal, 16)
         .background(V6Palette.paper.opacity(isHovering ? 0.06 : 0))
-        .background(V6Palette.ink)
         .onHover { isHovering = $0 }
     }
 
@@ -71,6 +72,7 @@ struct SessionRowView: View {
 
             Spacer(minLength: 8)
 
+            if !session.work.agents.isEmpty { agentCount }
             if showsAgent { agentChip }
             ageLabel
         }
@@ -93,8 +95,17 @@ struct SessionRowView: View {
             .background(session.tool.brandColor.opacity(0.16), in: Capsule())
     }
 
+    private var agentCount: some View {
+        Label("\(session.work.agents.count)", systemImage: "person.2.fill")
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .foregroundStyle(V6Palette.paper.opacity(0.7))
+            .fixedSize()
+            .help(session.work.agents.map(\.name).joined(separator: ", "))
+            .accessibilityLabel("\(session.work.agents.count) agents running")
+    }
+
     private var ageLabel: some View {
-        Text(session.shortAge(now: now))
+        Text(session.rowAge(now: now))
             .font(.system(size: 11).monospacedDigit())
             .foregroundStyle(V6Palette.paper.opacity(0.6))
             .fixedSize()
@@ -115,37 +126,45 @@ struct SessionRowView: View {
         .help(isExpanded ? "Hide details" : "Show details")
     }
 
-    /// Expanded detail. The earlier duplicate-line fix left this returning
-    /// nil for any running/completed session, so the chevron toggled an empty
-    /// view — nothing happened. Now it shows real per-session context, each
-    /// line omitted when its field is empty (the session id always renders, so
-    /// expand is never blank). The row already names the project, so the
-    /// working directory here is the full path.
-    @ViewBuilder
     private var detail: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if let request = session.permissionRequest {
-                detailLine(request.summary)
-            } else if let prompt = session.questionPrompt {
-                detailLine(prompt.title)
+            ForEach(session.work.tasks) { task in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: symbol(for: task.status))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(task.status == .inProgress ? IslandStatus.running : V6Palette.paper.opacity(0.5))
+                        .accessibilityLabel(task.status.rawValue)
+                    detailLine(task.subject, dim: task.status == .completed)
+                }
             }
-            if let dir = session.jumpTarget?.workingDirectory, !dir.isEmpty {
-                detailLine(dir, mono: true)
+            ForEach(session.work.agents) { agent in
+                detailLine("\(agent.name): \(agent.activity ?? "working")")
+            }
+            ForEach(Array(session.work.commands.enumerated()), id: \.offset) { _, command in
+                detailLine("In the background: \(command)")
             }
             if let prompt = session.latestUserPromptText {
                 detailLine("You: \(prompt)")
             }
-            if let activity = session.currentActivityText {
-                detailLine(activity)
+            if let dir = session.jumpTarget?.workingDirectory, !dir.isEmpty {
+                detailLine((dir as NSString).abbreviatingWithTildeInPath, mono: true)
             }
             detailLine(session.id, mono: true, dim: true)
+        }
+    }
+
+    private func symbol(for status: LiveWork.WorkItem.Status) -> String {
+        switch status {
+        case .pending: "circle"
+        case .inProgress: "circle.dotted.circle"
+        case .completed: "checkmark.circle.fill"
         }
     }
 
     private func detailLine(_ text: String, mono: Bool = false, dim: Bool = false) -> some View {
         Text(text)
             .font(.system(size: 11, design: mono ? .monospaced : .default))
-            .foregroundStyle(V6Palette.paper.opacity(dim ? 0.4 : 0.7))
+            .foregroundStyle(V6Palette.paper.opacity(dim ? 0.5 : 0.75))
             .lineLimit(mono ? 1 : 2)
             .truncationMode(mono ? .middle : .tail)
             .fixedSize(horizontal: false, vertical: true)

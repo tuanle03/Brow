@@ -51,6 +51,38 @@ struct TmuxLocator: Sendable {
         return .attached(clientTTY: client[0], clientPID: pid)
     }
 
+    /// The terminals that show the pane at this moment, by tty. Changes nothing.
+    func terminalsShowing(pane: String) -> [String] {
+        let homes = rows(["list-panes", "-a", "-F", "#{pane_id} #{session_id} #{window_active} #{window_zoomed_flag} #{pane_active}"])
+            .filter { $0.count == 5 && $0[0] == pane && $0[2] == "1" && ($0[3] == "0" || $0[4] == "1") }
+        guard !homes.isEmpty else { return [] }
+        return rows(["list-clients", "-F", "#{client_tty} #{session_id}"])
+            .filter { client in client.count == 2 && homes.contains { $0[1] == client[1] } }
+            .map { $0[0] }
+    }
+
+    func tty(of pane: String) -> String? {
+        rows(["list-panes", "-a", "-F", "#{pane_id} #{pane_tty}"]).first { $0.count == 2 && $0[0] == pane }?[1]
+    }
+
+    /// Types `text` into the pane, literally. Returns whether tmux took it.
+    func type(_ text: String, into pane: String) -> Bool {
+        // While the user has scrolled up, keys go to tmux instead of the program.
+        if let mode = rows(["display-message", "-p", "-t", pane, "#{pane_in_mode}"]).first?.first, mode != "0" {
+            _ = run(["send-keys", "-t", pane, "-X", "cancel"])
+        }
+        return run(["send-keys", "-t", pane, "-l", "--", Self.literal(text)]) != nil
+    }
+
+    /// tmux takes a semicolon at the end of an argument for the end of the command.
+    static func literal(_ text: String) -> String {
+        text.hasSuffix(";") ? text.dropLast() + "\\;" : text
+    }
+
+    func pressReturn(in pane: String) -> Bool {
+        run(["send-keys", "-t", pane, "Enter"]) != nil
+    }
+
     /// Command line that shows the pane in a fresh terminal. `-u` because a
     /// terminal started this way may not have a UTF-8 locale set.
     func attachCommand(pane: String) -> String {

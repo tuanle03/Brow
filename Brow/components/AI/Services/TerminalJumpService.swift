@@ -9,10 +9,10 @@ import Foundation
 /// what makes interpolating them into scripts below safe.
 @MainActor
 enum TerminalJumpService {
-    private static let iTerm = "com.googlecode.iterm2"
-    private static let terminal = "com.apple.Terminal"
+    static let iTerm = "com.googlecode.iterm2"
+    static let terminal = "com.apple.Terminal"
 
-    private struct Failure: Error { let message: String }
+    struct Failure: Error { let message: String }
 
     /// Returns whether the session is now in front. On failure the reason is
     /// shown in the panel.
@@ -137,7 +137,11 @@ enum TerminalJumpService {
     /// `body` selects the tab but does not say `activate`: AppleScript would then
     /// wait on Brow's own event queue until the switch happened. `bringForward`
     /// does the same without waiting.
-    private static func script(for bundleID: String, _ body: String) async throws -> Bool {
+    static func script(for bundleID: String, _ body: String) async throws -> Bool {
+        try await ask(bundleID, body)?.booleanValue ?? false
+    }
+
+    static func ask(_ bundleID: String, _ body: String) async throws -> NSAppleEventDescriptor? {
         do {
             return try await AppleScriptHelper.execute("""
                 with timeout of 10 seconds
@@ -145,7 +149,7 @@ enum TerminalJumpService {
                 \(body)
                 end tell
                 end timeout
-                """)?.booleanValue ?? false
+                """)
         } catch let error as NSError {
             // errAEEventNotPermitted: the user declined the Automation prompt.
             if error.userInfo[NSAppleScript.errorNumber] as? Int == -1743 {
@@ -172,7 +176,7 @@ enum TerminalJumpService {
         _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
-    private static func isRunning(_ bundleID: String) -> Bool {
+    static func isRunning(_ bundleID: String) -> Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
 

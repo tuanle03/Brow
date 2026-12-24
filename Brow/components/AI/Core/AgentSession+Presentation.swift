@@ -1,24 +1,11 @@
 import Foundation
 
-/// Task 2.5: presentation/derivation helpers the session list (and its
-/// ranking logic in `AIAppModel`) read off `AgentSession`. Ported from the
-/// reference's `AgentSession+Presentation.swift`, trimmed to what this
-/// task's row/list actually use — the reference's headline also folds in a
-/// worktree-branch segment, which Brow's `AgentSession` has no field for
-/// yet (dropped along with `worktreeBranch` when `ClaudeSessionMetadata`
-/// was trimmed — see that type's doc comment).
+/// How a session reads in the list, the cards and the closed island.
 extension AgentSession {
     /// Reference's `AgentSession.staleCompletedDisplayThreshold` — how long
     /// a completed session sits before folding into the low-priority/idle
     /// presentation.
     static let staleCompletedThreshold: TimeInterval = 5 * 60
-
-    /// The tool the agent is currently invoking, if any — sourced from
-    /// whichever per-tool metadata bag is populated. Ported from the
-    /// reference's `currentToolName`.
-    var currentToolName: String? {
-        claudeMetadata?.currentTool ?? codexMetadata?.currentTool
-    }
 
     /// Workspace name for headline display: the jump target's workspace
     /// name if present, else the tail piece of `title` after a "·"
@@ -73,20 +60,13 @@ extension AgentSession {
         return (latest?.isEmpty == false ? latest : nil) ?? (initial?.isEmpty == false ? initial : nil)
     }
 
-    /// Last tool activity ("Tool: input-preview", or just the tool name) —
-    /// `nil` when no tool is currently recorded. Shown in the expanded detail.
-    var currentActivityText: String? {
-        guard let tool = currentToolName, !tool.isEmpty else { return nil }
-        let preview = claudeMetadata?.currentToolInputPreview ?? codexMetadata?.currentCommandPreview
-        if let preview, !preview.isEmpty { return "\(tool): \(preview)" }
-        return tool
-    }
-
     /// Where the session stands, next to the project: what is being asked for,
-    /// what Claude answered, or the latest prompt. Never a repeat of the title,
-    /// so it can be empty.
+    /// what Claude does or answered, or the latest prompt. Never a repeat of the
+    /// title, so it can be empty.
     var rowDetail: String {
-        if phase.requiresAttention { return summary }
+        if phase.requiresAttention { return attentionText }
+        if let failure, phase == .completed { return failure }
+        if phase == .running, let progressText { return progressText }
         if phase != .running, let answer = claudeMetadata?.lastAssistantMessage.map(Self.plainLine), !answer.isEmpty {
             return answer
         }
@@ -96,15 +76,42 @@ extension AgentSession {
         return summary.hasPrefix("You: ") ? "" : summary
     }
 
-    /// Time since the last event, short enough for a column: "now", "9m", "2h".
-    func shortAge(now: Date) -> String {
-        let minutes = Int(now.timeIntervalSince(updatedAt)) / 60
+    /// "3/7 Fix the bridge", or the current tool call when there is no task list.
+    private var progressText: String? {
+        // Once the turn is over only its agents still work.
+        if work.turnEnded, !work.agents.isEmpty {
+            return "Waiting for \(work.agents.count) agent\(work.agents.count == 1 ? "" : "s")"
+        }
+        let task = work.tasks.first { $0.status == .inProgress }?.subject
+        let parts = [progressCount, (task ?? work.activity).map(Self.oneLine)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// "3/7", for as long as there is something left to do.
+    var progressCount: String? {
+        guard let progress = work.progress, progress.done < progress.total else { return nil }
+        return "\(progress.done)/\(progress.total)"
+    }
+
+    /// How long the current turn has been going, or how long ago the session last
+    /// moved: "<1m", "9m", "2h".
+    func rowAge(now: Date) -> String {
+        let since = phase == .running ? work.turnStartedAt ?? updatedAt : updatedAt
+        let minutes = Int(now.timeIntervalSince(since)) / 60
         switch minutes {
-        case ..<1: return "now"
+        case ..<1: return phase == .running ? "<1m" : "now"
         case ..<60: return "\(minutes)m"
         case ..<1_440: return "\(minutes / 60)h"
         default: return "\(minutes / 1_440)d"
         }
+    }
+
+    /// "42s", "3m 5s", "1h 12m".
+    static func shortDuration(_ seconds: TimeInterval) -> String {
+        let total = Int(max(0, seconds).rounded())
+        if total < 60 { return "\(total)s" }
+        if total < 3_600 { return total % 60 == 0 ? "\(total / 60)m" : "\(total / 60)m \(total % 60)s" }
+        return "\(total / 3_600)h \(total % 3_600 / 60)m"
     }
 
     /// Prompts are often multi-line; a `lineLimit(1)` label would show only the

@@ -1,17 +1,8 @@
 import XCTest
 @testable import Brow
 
-/// Task 2.9 (safety valve). Two guards for this task's actual surface area:
-///
-/// 1. The Allow / Deny / Always-allow **directive JSON shapes** the approval
-///    round-trip sends back to Claude Code. 2.9 kept the continuation in
-///    `ClaudeCodeStore` (see the task report for why), so the shipping path
-///    is still `ClaudeCodeStore.decide(_:as:)` → `ApprovalDecision.hookOutputJSON`.
-///    These assertions lock that wire shape so a future refactor can't
-///    silently change what the `claude` hook receives.
-/// 2. The new `AIAppModel.completionCardSession(now:)` driver that replaced
-///    the old `ClaudeCodeStore.transientNotification` `.stopped`-toast
-///    coupling as the completion card's trigger.
+/// What Brow answers Claude Code's hook with, and which finished turn the panel
+/// opens with.
 @MainActor
 final class ApprovalRoundTripTests: XCTestCase {
     private func ts(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
@@ -45,13 +36,35 @@ final class ApprovalRoundTripTests: XCTestCase {
     }
 
     func testDenyDirectiveShape() {
-        let json = ApprovalDecision.deny.hookOutputJSON(for: approval())
+        let json = ApprovalDecision.deny().hookOutputJSON(for: approval())
         let hook = decode(json)?["hookSpecificOutput"] as? [String: Any]
         XCTAssertEqual(hook?["hookEventName"] as? String, "PermissionRequest")
         XCTAssertEqual((hook?["decision"] as? [String: Any])?["behavior"] as? String, "deny")
+        XCTAssertNil((hook?["decision"] as? [String: Any])?["message"])
     }
 
-    func testAlwaysAllowDirectiveCarriesUpdatedPermissions() {
+    func testDenyCanSayWhatToDoInstead() {
+        let json = ApprovalDecision.deny(message: "Use pnpm").hookOutputJSON(for: approval())
+        let hook = decode(json)?["hookSpecificOutput"] as? [String: Any]
+        XCTAssertEqual((hook?["decision"] as? [String: Any])?["message"] as? String,
+                       "The user denied this request and said: Use pnpm")
+    }
+
+    /// Seen in a live session: without the input the terminal goes on waiting.
+    func testApprovingAPlanReturnsItsInput() {
+        let plan = PendingApproval(
+            id: UUID(), receivedAt: Date(), sessionID: "s1", agentID: nil, toolName: "ExitPlanMode",
+            toolInput: ["plan": .string("Do it")], projectDirectory: nil, suggestions: [], rawJSON: "{}"
+        )
+        func decision(_ answer: ApprovalDecision, _ approval: PendingApproval) -> [String: Any]? {
+            (decode(answer.hookOutputJSON(for: approval))?["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any]
+        }
+        XCTAssertEqual(decision(.allow, plan)?["updatedInput"] as? [String: String], ["plan": "Do it"])
+        XCTAssertNil(decision(.deny(), plan)?["updatedInput"])
+        XCTAssertNil(decision(.allow, approval())?["updatedInput"])
+    }
+
+    func testAllowingWithASuggestionCarriesUpdatedPermissions() {
         let suggestion = PermissionSuggestion(
             type: "addRules",
             destination: "session",
@@ -59,7 +72,7 @@ final class ApprovalRoundTripTests: XCTestCase {
             rules: [.init(toolName: "Bash", ruleContent: nil)],
             mode: nil
         )
-        let json = ApprovalDecision.allowAlways.hookOutputJSON(for: approval(suggestions: [suggestion]))
+        let json = ApprovalDecision.allowWith(suggestion).hookOutputJSON(for: approval())
         let decision = (decode(json)?["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any]
         XCTAssertEqual(decision?["behavior"] as? String, "allow")
         let updates = decision?["updatedPermissions"] as? [[String: Any]]
@@ -68,8 +81,7 @@ final class ApprovalRoundTripTests: XCTestCase {
     }
 
     func testAskDirectiveIsEmptyEnvelope() {
-        // The 55s-timeout fallback: an empty body so Claude Code shows its
-        // own native prompt.
+        // An empty body leaves the decision to Claude Code's own prompt.
         XCTAssertEqual(ApprovalDecision.ask.hookOutputJSON(for: approval()), "{}")
     }
 
@@ -117,8 +129,8 @@ final class ApprovalRoundTripTests: XCTestCase {
     /// An `AskUserQuestion` permission request must NOT auto-resolve: it stays
     /// pending (driving the notch's question card) until the user answers,
     /// then the answer round-trips as an `allow` + `updatedInput`.
-    func testAskUserQuestionSuspendsThenAnswers() async {
-        let store = ClaudeCodeStore.shared
+    func testAskUserQuestionSuspendsThenAnswers() async throws {
+        let store = ClaudeCodeStore(rules: [])
         let sessionID = "qtest-\(UUID().uuidString)"
         let payload = PermissionRequestPayload(
             sessionID: sessionID,
@@ -144,7 +156,7 @@ final class ApprovalRoundTripTests: XCTestCase {
             "AskUserQuestion should suspend as a pending entry, not auto-resolve"
         )
 
-        store.answerQuestion(sessionID: sessionID, answers: ["Which package manager?": "pnpm"])
+        store.answerQuestion(try XCTUnwrap(store.pending.first?.id), answers: ["Which package manager?": "pnpm"])
         let result = await body
 
         XCTAssertFalse(store.pending.contains(where: { $0.sessionID == sessionID }))

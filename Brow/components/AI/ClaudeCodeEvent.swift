@@ -1,32 +1,76 @@
 import Foundation
 
-/// Hook events Brow subscribes to. The hook script posts JSON to the local
-/// HTTP server, which decodes into one of these.
-///
-/// `PermissionRequest` is the event that fires when Claude Code would
-/// otherwise show its native permission dialog — exactly the moments we
-/// want the notch to take over. `Notification` covers the "Claude is
-/// waiting / idle" alerts. Anything else parses into `.unknown` so we can
-/// still log it without dropping it.
+/// Hook events Brow subscribes to. The hook posts JSON to the local HTTP server,
+/// which decodes into one of these. Anything else becomes `.unknown`, so it can
+/// still be shown in Settings.
 enum ClaudeCodeEvent: Equatable {
     case sessionStart(SessionStartPayload)
     case sessionEnd(SessionEndPayload)
     case userPromptSubmit(UserPromptSubmitPayload)
+    /// Fires when Claude Code would show its own permission dialog.
     case permissionRequest(PermissionRequestPayload)
     case notification(NotificationPayload)
+    case toolStarted(ToolUsePayload)
+    /// Successful or not: either way the call is no longer waiting for anyone.
+    case toolFinished(ToolUsePayload)
+    case subagentStarted(SubagentPayload)
+    case subagentStopped(SubagentPayload)
     case stop(StopPayload)
+    /// An API error or a limit ended the turn. Fires instead of `Stop`.
+    case stopFailed(StopFailurePayload)
+    /// The user pressed Esc. Fires instead of `Stop`.
+    case interrupted(SubagentPayload)
     case unknown(name: String, rawJSON: String)
+}
 
-    var hookName: String {
-        switch self {
-        case .sessionStart:      return "SessionStart"
-        case .sessionEnd:        return "SessionEnd"
-        case .userPromptSubmit:  return "UserPromptSubmit"
-        case .permissionRequest: return "PermissionRequest"
-        case .notification:      return "Notification"
-        case .stop:              return "Stop"
-        case .unknown(let n, _): return n
-        }
+/// `PreToolUse`, `PostToolUse` and `PostToolUseFailure`.
+struct ToolUsePayload: Codable, Equatable {
+    let sessionID: String?
+    let toolName: String
+    let toolInput: [String: AnyJSON]?
+    /// `BrowAgentHook` forwards this for `TaskCreate` only: it can be megabytes.
+    let toolResponse: AnyJSON?
+    let cwd: String?
+    /// Set when a subagent makes the call.
+    let agentID: String?
+    let agentType: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID    = "session_id"
+        case toolName     = "tool_name"
+        case toolInput    = "tool_input"
+        case toolResponse = "tool_response"
+        case cwd
+        case agentID      = "agent_id"
+        case agentType    = "agent_type"
+    }
+}
+
+/// `SubagentStart`, `SubagentStop` and `Interrupt`, which carry nothing else Brow needs.
+struct SubagentPayload: Codable, Equatable {
+    let sessionID: String?
+    let agentID: String?
+    let agentType: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID = "session_id"
+        case agentID   = "agent_id"
+        case agentType = "agent_type"
+    }
+}
+
+struct StopFailurePayload: Codable, Equatable {
+    let sessionID: String?
+    /// "rate_limit", "server_error", "authentication_failed", …
+    let error: String?
+    let errorDetails: String?
+    let lastAssistantMessage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID            = "session_id"
+        case error
+        case errorDetails         = "error_details"
+        case lastAssistantMessage = "last_assistant_message"
     }
 }
 
@@ -43,6 +87,8 @@ struct PermissionRequestPayload: Codable, Equatable {
     /// the notch UI can mirror the CLI prompt exactly. Optional because not
     /// every PermissionRequest carries them.
     let permissionSuggestions: [PermissionSuggestion]?
+    /// Set when a subagent asks.
+    var agentID: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case sessionID             = "session_id"
@@ -53,24 +99,28 @@ struct PermissionRequestPayload: Codable, Equatable {
         case cwd
         case permissionMode        = "permission_mode"
         case permissionSuggestions = "permission_suggestions"
+        case agentID               = "agent_id"
     }
 }
 
-/// One row from Claude Code's `permission_suggestions` array. Either an
-/// `addRules` suggestion ("always allow this tool in this folder / for
-/// this exact command") or a `setMode` suggestion ("switch to acceptEdits
-/// mode"). Brow round-trips the original JSON back to Claude Code via
-/// `updatedPermissions` when the user picks one.
-struct PermissionSuggestion: Codable, Equatable, Identifiable {
-    var id: String { "\(type)|\(destination ?? "")|\(behavior ?? "")|\(mode ?? "")|\(rulesSignature)" }
+/// One row from Claude Code's `permission_suggestions`: a lasting permission it
+/// would offer in its own dialog. Goes back unchanged in `updatedPermissions`
+/// when the user picks it.
+struct PermissionSuggestion: Codable, Equatable, Identifiable, Sendable {
+    var id: String {
+        "\(type)|\(destination ?? "")|\(behavior ?? "")|\(mode ?? "")|\(rulesSignature)|\(directories?.joined(separator: ",") ?? "")"
+    }
 
-    let type: String              // "addRules" | "setMode"
-    let destination: String?      // "session" | "localSettings"
+    /// "addRules" | "replaceRules" | "removeRules" | "setMode" | "addDirectories" | "removeDirectories"
+    let type: String
+    /// "session" | "localSettings" | "projectSettings" | "userSettings"
+    let destination: String?
     let behavior: String?         // "allow" (for addRules)
     let rules: [Rule]?
     let mode: String?             // e.g. "acceptEdits" (for setMode)
+    var directories: [String]? = nil
 
-    struct Rule: Codable, Equatable, Hashable {
+    struct Rule: Codable, Equatable, Hashable, Sendable {
         let toolName: String?
         let ruleContent: String?
     }
@@ -80,33 +130,51 @@ struct PermissionSuggestion: Codable, Equatable, Identifiable {
         return rules.map { "\($0.toolName ?? "")=\($0.ruleContent ?? "")" }.joined(separator: ",")
     }
 
-    /// User-facing label, mirroring how Claude Code labels each numbered
-    /// option in the CLI. Heuristics ported from Masko's implementation.
+    /// What the button says. The scope is part of it: "always" alone would hide
+    /// how far the permission reaches.
     var displayLabel: String {
         switch type {
         case "addRules":
-            guard let firstRule = rules?.first else { return "Always allow" }
-            let toolName = firstRule.toolName ?? "tool"
-            let ruleContent = firstRule.ruleContent ?? ""
-            if ruleContent.contains("**") {
-                let short = (ruleContent.replacingOccurrences(of: "/**", with: "") as NSString).lastPathComponent
-                return "Allow \(toolName) in \(short)/"
-            } else if !ruleContent.isEmpty {
-                let trimmed = ruleContent.count > 28
-                    ? String(ruleContent.prefix(25)) + "…"
-                    : ruleContent
-                return "Always allow `\(trimmed)`"
+            let rule = rules?.first
+            let tool = Self.friendlyTool(rule?.toolName ?? "this tool")
+            guard let content = rule?.ruleContent, !content.isEmpty else { return "Allow \(tool) \(scope)" }
+            if content.hasSuffix("/**") {
+                return "Allow \(tool) in \((String(content.dropLast(3)) as NSString).lastPathComponent)/ \(scope)"
             }
-            return "Always allow \(toolName)"
+            let more = (rules?.count ?? 1) - 1
+            return "Allow \(Self.trimmed(content))\(more > 0 ? " +\(more)" : "") \(scope)"
+        case "addDirectories":
+            let name = directories?.first.map { ($0 as NSString).lastPathComponent } ?? "this folder"
+            return "Allow \(name)/ \(scope)"
         case "setMode":
             switch mode {
-            case "acceptEdits": return "Auto-accept edits"
+            case "acceptEdits": return "Accept all edits \(scope)"
             case "plan":        return "Switch to plan mode"
-            default:            return mode.map { "Set mode: \($0)" } ?? "Set mode"
+            case "auto":        return "Switch to auto mode"
+            case "default":     return "Ask every time"
+            default:            return mode.map { "Switch to \($0)" } ?? "Switch mode"
             }
         default:
-            return type
+            return "Update permissions"
         }
+    }
+
+    private var scope: String {
+        switch destination {
+        case "localSettings", "projectSettings": "in this project"
+        case "userSettings": "everywhere"
+        default: "for this session"
+        }
+    }
+
+    private static func friendlyTool(_ name: String) -> String {
+        let parts = name.components(separatedBy: "__")
+        return parts.count >= 3 && parts[0] == "mcp" ? parts[2...].joined(separator: " ") : name
+    }
+
+    private static func trimmed(_ content: String) -> String {
+        let line = content.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > 28 ? String(line.prefix(27)) + "…" : line
     }
 
     /// Re-encode back to the dict shape Claude Code expects in the
@@ -116,6 +184,7 @@ struct PermissionSuggestion: Codable, Equatable, Identifiable {
         if let destination { d["destination"] = destination }
         if let behavior    { d["behavior"]    = behavior }
         if let mode        { d["mode"]        = mode }
+        if let directories { d["directories"] = directories }
         if let rules {
             d["rules"] = rules.map { rule -> [String: String] in
                 var r: [String: String] = [:]
@@ -222,12 +291,36 @@ struct StopPayload: Codable, Equatable {
     let projectDirectory: String?
     /// Text of Claude's final response. Older Claude Code versions leave it out.
     let lastAssistantMessage: String?
+    /// What goes on after the turn. Older Claude Code versions leave it out.
+    let backgroundTasks: [BackgroundTask]?
 
     enum CodingKeys: String, CodingKey {
         case sessionID            = "session_id"
         case cwd
         case projectDirectory     = "project_dir"
         case lastAssistantMessage = "last_assistant_message"
+        case backgroundTasks      = "background_tasks"
+    }
+
+    struct BackgroundTask: Codable, Equatable {
+        let id: String
+        let type: String?
+        let status: String?
+        let description: String?
+        let command: String?
+        let agentType: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, type, status, description, command
+            case agentType = "agent_type"
+        }
+
+        /// Agents report back and start a new turn when they finish.
+        var isAgent: Bool { type == "subagent" || type == "workflow" }
+
+        var name: String {
+            [description, command, agentType, type].compactMap { $0 }.first { !$0.isEmpty } ?? "Background task"
+        }
     }
 }
 
@@ -330,46 +423,24 @@ struct ClaudeCodeIncomingEvent {
             )
         }
         let name = envelope.hook_event_name ?? "unknown"
-        let event: ClaudeCodeEvent
-        switch name {
-        case "SessionStart":
-            if let payload = try? decoder.decode(SessionStartPayload.self, from: data) {
-                event = .sessionStart(payload)
-            } else {
-                event = .unknown(name: name, rawJSON: rawString)
-            }
-        case "SessionEnd":
-            if let payload = try? decoder.decode(SessionEndPayload.self, from: data) {
-                event = .sessionEnd(payload)
-            } else {
-                event = .unknown(name: name, rawJSON: rawString)
-            }
-        case "UserPromptSubmit":
-            if let payload = try? decoder.decode(UserPromptSubmitPayload.self, from: data) {
-                event = .userPromptSubmit(payload)
-            } else {
-                event = .unknown(name: name, rawJSON: rawString)
-            }
-        case "PermissionRequest":
-            if let payload = try? decoder.decode(PermissionRequestPayload.self, from: data) {
-                event = .permissionRequest(payload)
-            } else {
-                event = .unknown(name: name, rawJSON: rawString)
-            }
-        case "Notification":
-            if let payload = try? decoder.decode(NotificationPayload.self, from: data) {
-                event = .notification(payload)
-            } else {
-                event = .unknown(name: name, rawJSON: rawString)
-            }
-        case "Stop":
-            if let payload = try? decoder.decode(StopPayload.self, from: data) {
-                event = .stop(payload)
-            } else {
-                event = .unknown(name: name, rawJSON: rawString)
-            }
-        default:
-            event = .unknown(name: name, rawJSON: rawString)
+        func payload<P: Decodable>(_ make: (P) -> ClaudeCodeEvent) -> ClaudeCodeEvent {
+            (try? decoder.decode(P.self, from: data)).map(make) ?? .unknown(name: name, rawJSON: rawString)
+        }
+        let event: ClaudeCodeEvent = switch name {
+        case "SessionStart":      payload(ClaudeCodeEvent.sessionStart)
+        case "SessionEnd":        payload(ClaudeCodeEvent.sessionEnd)
+        case "UserPromptSubmit":  payload(ClaudeCodeEvent.userPromptSubmit)
+        case "PermissionRequest": payload(ClaudeCodeEvent.permissionRequest)
+        case "Notification":      payload(ClaudeCodeEvent.notification)
+        case "PreToolUse":        payload(ClaudeCodeEvent.toolStarted)
+        case "PostToolUse",
+             "PostToolUseFailure": payload(ClaudeCodeEvent.toolFinished)
+        case "SubagentStart":     payload(ClaudeCodeEvent.subagentStarted)
+        case "SubagentStop":      payload(ClaudeCodeEvent.subagentStopped)
+        case "Stop":              payload(ClaudeCodeEvent.stop)
+        case "StopFailure":       payload(ClaudeCodeEvent.stopFailed)
+        case "Interrupt":         payload(ClaudeCodeEvent.interrupted)
+        default:                  .unknown(name: name, rawJSON: rawString)
         }
         return ClaudeCodeIncomingEvent(
             receivedAt: Date(),

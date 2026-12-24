@@ -61,6 +61,8 @@ class BrowSkyLightWindow: NSPanel {
         level = .mainMenu + 3
         hasShadow = false
         isReleasedWhenClosed = false
+        // AppKit fades panels of this style in and out, see `returnKeyboard`.
+        animationBehavior = .none
         
         // Force dark appearance regardless of system setting
         appearance = NSAppearance(named: .darkAqua)
@@ -116,6 +118,26 @@ class BrowSkyLightWindow: NSPanel {
     // `true`: SwiftUI controls (TextField, etc.) need a key window to
     // receive keyboard events at all. `canBecomeMain` stays `false` — the
     // notch should never become the app's main window.
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { Self.mayBecomeKey }
     override var canBecomeMain: Bool { false }
+
+    /// Off while an island gives the keyboard back. AppKit would hand it to the
+    /// island on another display.
+    private static var mayBecomeKey = true
+
+    /// Gives the keyboard back to the app in front. A click makes the panel key, and
+    /// it stays key until it leaves the screen, so what the user types next would
+    /// go nowhere. Activating the other app does not help: it is active all along.
+    /// Out and in again within one pass of the run loop is never drawn.
+    func returnKeyboard() {
+        // On the lock screen the window lives in a space it would drop out of.
+        guard isKeyWindow, !isSkyLightEnabled else { return }
+        Self.mayBecomeKey = false
+        orderOut(nil)
+        orderFrontRegardless()
+        // As when the window was made: leaving the screen can end the membership.
+        let space = NotchSpaceManager.shared.notchSpace
+        if space.windows.remove(self) != nil { space.windows.insert(self) }
+        DispatchQueue.main.async { Self.mayBecomeKey = true }
+    }
 }

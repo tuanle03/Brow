@@ -364,16 +364,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
         }
 
-        // AI Sessions — head-of-queue shortcuts. No-op when the queue is empty.
+        // AI Sessions: these answer the request on screen, which is the head of the queue.
         KeyboardShortcuts.onKeyDown(for: .aiApprovalAllow) {
-            Task { @MainActor in ClaudeCodeStore.shared.decideHead(as: .allow) }
+            Task { @MainActor in AttentionCenter.shared.answerByShortcut { $0.decideByShortcut($1, as: .allow) } }
         }
         KeyboardShortcuts.onKeyDown(for: .aiApprovalAllowAlways) {
-            Task { @MainActor in ClaudeCodeStore.shared.decideHead(as: .allowAlways) }
+            Task { @MainActor in AttentionCenter.shared.answerByShortcut { $0.allowLastinglyByShortcut($1) } }
         }
         KeyboardShortcuts.onKeyDown(for: .aiApprovalDeny) {
-            Task { @MainActor in ClaudeCodeStore.shared.decideHead(as: .deny) }
+            Task { @MainActor in AttentionCenter.shared.answerByShortcut { $0.decideByShortcut($1, as: .deny()) } }
         }
+        AttentionCenter.shared.start()
 
         KeyboardShortcuts.onKeyDown(for: .toggleSneakPeek) { [weak self] in
             guard let self = self else { return }

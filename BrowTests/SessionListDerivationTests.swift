@@ -184,8 +184,13 @@ final class SessionListDerivationTests: XCTestCase {
         let later = session(opening: "Fix rounding", latest: "Add tests", phase: .running, summary: "You: Add tests")
         XCTAssertEqual(later.rowDetail, "You: Add tests")
 
-        let asking = session(opening: "Fix rounding", latest: "Add tests", phase: .waitingForApproval, summary: "npm test")
-        XCTAssertEqual(asking.rowDetail, "npm test")
+        let asking = AgentSession(
+            id: "s", tool: .claudeCode, phase: .waitingForApproval, summary: "Run a command",
+            permissionRequest: PermissionRequest(
+                id: "p", title: "", summary: "", affectedPath: "", toolName: "Bash", toolInput: ["command": .string("npm test")]
+            )
+        )
+        XCTAssertEqual(asking.rowDetail, "wants to run npm test")
     }
 
     func testAttachmentMarkersAreNotPartOfAPrompt() {
@@ -195,8 +200,16 @@ final class SessionListDerivationTests: XCTestCase {
     }
 
     func testAgeIsShort() {
-        let row = AgentSession(id: "s", tool: .claudeCode, updatedAt: ts(0))
-        let ages = [-5, 0, 59, 60, 584, 3_599, 3_600, 86_399, 86_400, 200_000].map { row.shortAge(now: ts($0)) }
+        let row = AgentSession(id: "s", tool: .claudeCode, phase: .completed, updatedAt: ts(0))
+        let ages = [-5, 0, 59, 60, 584, 3_599, 3_600, 86_399, 86_400, 200_000].map { row.rowAge(now: ts($0)) }
         XCTAssertEqual(ages, ["now", "now", "now", "1m", "9m", "59m", "1h", "23h", "1d", "2d"])
+    }
+
+    /// A working session reports all the time, so its last report says nothing.
+    func testARunningSessionShowsHowLongItsTurnTakes() {
+        var row = AgentSession(id: "s", tool: .claudeCode, phase: .running, updatedAt: ts(290))
+        row.work.turnStartedAt = ts(0)
+        XCTAssertEqual(row.rowAge(now: ts(30)), "<1m")
+        XCTAssertEqual(row.rowAge(now: ts(300)), "5m")
     }
 }

@@ -23,10 +23,12 @@ struct CapsulePill: View {
     var height: CGFloat
     var albumArtNamespace: Namespace.ID
 
-    /// The session asking for attention, or the only one running.
+    /// The session that needs the user.
     var session: AgentSession?
-    /// How many sessions need the user.
+    /// How many requests are waiting.
     var attentionCount = 1
+    /// The only running session or activity, if there is just one.
+    var running: (title: String, progress: String?)?
     var mascotState: BrowMascot.MascotState = .idle
 
     private var glyphSize: CGFloat { min(18, height - 2) }
@@ -49,6 +51,9 @@ struct CapsulePill: View {
                 } else {
                     ClosedSpectrum()
                 }
+            case let .finished(peek):
+                FinishedMark(failed: peek.failed)
+                HugWidth(max: 320) { Text(peek.title).fontWeight(.semibold) + Text(" \(peek.detail)") }
             case .mascot:
                 BrowMascot(state: mascotState, size: min(16, height - 6)).frame(width: 24, height: height)
             case .empty:
@@ -74,20 +79,23 @@ struct CapsulePill: View {
             Text("1/\(attentionCount)")
                 .monospacedDigit()
                 .foregroundStyle(V6Palette.paper.opacity(0.6))
-                .accessibilityLabel("\(attentionCount) sessions need you")
+                .accessibilityLabel("\(attentionCount) requests are waiting")
         }
     }
 
     @ViewBuilder
-    private func sessions(_ running: Int, besideMusic: Bool) -> some View {
+    private func sessions(_ count: Int, besideMusic: Bool) -> some View {
         UnifiedBarsGlyph(mode: .running, size: glyphSize, tint: IslandStatus.running)
             .padding(.horizontal, -3)
         if besideMusic {
-            Text("\(running)").monospacedDigit().accessibilityLabel("\(running) sessions running")
-        } else if running == 1, let session {
-            HugWidth(max: 200) { Text(session.spotlightWorkspaceName) }
+            Text(running?.progress ?? "\(count)").monospacedDigit().accessibilityLabel("\(count) running")
+        } else if let running {
+            HugWidth(max: 200) { Text(running.title) }
+            if let progress = running.progress {
+                Text(progress).monospacedDigit().foregroundStyle(V6Palette.paper.opacity(0.6))
+            }
         } else {
-            Text("\(running) running").monospacedDigit()
+            Text("\(count) running").monospacedDigit()
         }
     }
 }

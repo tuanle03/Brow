@@ -6,23 +6,32 @@ func fail(_ message: String) -> Never {
     exit(0)
 }
 
-let args = CommandLine.arguments
+let args = Array(CommandLine.arguments.dropFirst())
+
+// `brow run|show|done|fail|clear …`, see ActivityCommand.
+if args.first?.hasPrefix("--") == false || CommandLine.arguments[0].hasSuffix("/brow") || CommandLine.arguments[0] == "brow" {
+    exit(ActivityCommand.run(args.isEmpty ? ["help"] : args))
+}
+
 func flag(_ name: String) -> String? {
     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
     return args[i + 1]
 }
-let source = flag("--source") ?? "claude"
 
-let payload = FileHandle.standardInput.readDataToEndOfFile()
-let context = HookRuntimeContext.capture()
+let input = FileHandle.standardInput.readDataToEndOfFile()
+guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any] else {
+    fail("The hook input is not a JSON object.")
+}
+let event = payload["hook_event_name"] as? String
 
-// Interactive events wait up to 24h (Claude PermissionRequest), else 45s.
-let isInteractive = String(data: payload, encoding: .utf8)?.contains("PermissionRequest") ?? false
-    || String(data: payload, encoding: .utf8)?.contains("AskUserQuestion") ?? false
-let timeout: TimeInterval = isInteractive ? 24 * 60 * 60 : 45
-
-if let response = BridgePost.send(source: source, payload: payload, context: context, timeout: timeout),
-   !response.isEmpty {
+// A permission request waits for the user; everything else only reports.
+let timeout: TimeInterval = event == "PermissionRequest" ? 24 * 60 * 60 : 10
+if let response = BridgePost.sendEvent(
+    source: flag("--source") ?? "claude",
+    payload: HookPayload.trimmed(payload),
+    context: HookRuntimeContext.capture(),
+    timeout: timeout
+) {
     FileHandle.standardOutput.write(response)
 }
 exit(0)

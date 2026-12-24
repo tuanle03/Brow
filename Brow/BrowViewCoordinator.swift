@@ -55,15 +55,6 @@ class BrowViewCoordinator: ObservableObject {
     @Published var currentView: NotchViews = .home
     @Published var helloAnimationRunning: Bool = false
 
-    /// Set while a Claude Code event (pending approval or transient toast)
-    /// is driving the notch open by itself. Used so we can collapse it back
-    /// — and restore the tab the user was on — once the queue empties.
-    /// These two live on the singleton because they describe *global* UI
-    /// state (selected tab is shared across screens). The per-screen
-    /// "was the notch already open?" memo lives on each `ContentView` so
-    /// every screen can independently decide whether to close itself.
-    @Published var aiAutoExpanded: Bool = false
-    @Published var viewBeforeAIAutoExpansion: NotchViews?
     private var sneakPeekDispatch: DispatchWorkItem?
     private var expandingViewDispatch: DispatchWorkItem?
     private var hudEnableTask: Task<Void, Never>?

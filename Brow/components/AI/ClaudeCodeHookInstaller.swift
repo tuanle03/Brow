@@ -2,10 +2,9 @@ import Foundation
 
 /// Owns the on-disk side of the Claude Code integration:
 ///
-/// 1. Writes the small shell script Claude Code will exec on `PreToolUse` /
-///    `Notification` to `~/.brow/hooks/brow-claude-hook`. The script just
-///    forwards stdin to `ClaudeCodeBridge` over loopback and prints the
-///    response back to stdout.
+/// 1. Copies the `BrowAgentHook` program to a stable place. Claude Code runs it for
+///    each hook event; it forwards the event to `ClaudeCodeBridge` over loopback
+///    and prints the response.
 /// 2. Reads, mutates, and rewrites `~/.claude/settings.json` so Claude Code
 ///    knows to call that script. We append our hook entry rather than
 ///    overwriting, so existing user hooks (Masko's, custom scripts) keep
@@ -16,30 +15,31 @@ import Foundation
 /// install / uninstall from a Button action.
 enum ClaudeCodeHookInstaller {
 
-    /// Hook events Brow subscribes to:
-    /// - `SessionStart` / `SessionEnd`: keep the Sessions list live, so the
-    ///   notch knows Claude is running the instant a CLI session opens —
-    ///   no waiting for the first permission prompt.
-    /// - `UserPromptSubmit`: fires every time the user types and submits a
-    ///   message. We use the latest one as the "You: …" subtitle in the
-    ///   Monitor row so the task list reads like a TODO list of asks.
-    /// - `PermissionRequest`: only fires when Claude Code would otherwise
-    ///   show its native permission dialog, so the notch UI mirrors the
-    ///   CLI 1:1 (no double-prompting on auto-allowed tools).
-    /// - `Notification`: "Claude is waiting / idle" alerts.
-    /// - `Stop`: Claude finished the current turn, drives the "done" toast.
-    ///
-    /// Install/uninstall sweep every hook key (not just these) for our
-    /// command, so older Brow builds that wrote into `PreToolUse` get
-    /// cleaned up automatically on the next install. **Existing Brow users
-    /// need to re-run install for `UserPromptSubmit` to take effect.**
-    static let coveredHooks: [String] = [
-        "SessionStart",
-        "SessionEnd",
-        "UserPromptSubmit",
-        "PermissionRequest",
-        "Notification",
-        "Stop",
+    /// One hook event Brow subscribes to.
+    struct Subscription: Equatable {
+        let event: String
+        /// Runs beside the agent instead of holding it up. Only for reports whose
+        /// order against the next event does not matter.
+        var async = false
+        /// Seconds until Claude Code gives up on the hook. Its default is ten
+        /// minutes, too short for a request that waits for someone at lunch.
+        var timeout: Int?
+    }
+
+    static let subscriptions: [Subscription] = [
+        Subscription(event: "SessionStart"),
+        Subscription(event: "SessionEnd"),
+        Subscription(event: "UserPromptSubmit"),
+        Subscription(event: "PermissionRequest", timeout: 86_400),
+        Subscription(event: "Notification", async: true),
+        Subscription(event: "PreToolUse", async: true),
+        Subscription(event: "PostToolUse", async: true),
+        Subscription(event: "PostToolUseFailure", async: true),
+        Subscription(event: "SubagentStart", async: true),
+        Subscription(event: "SubagentStop", async: true),
+        Subscription(event: "Stop"),
+        Subscription(event: "StopFailure"),
+        Subscription(event: "Interrupt"),
     ]
 
     enum InstallationState: Equatable {
@@ -50,6 +50,8 @@ enum ClaudeCodeHookInstaller {
         /// matching hooks in parallel — but surface it so the user knows
         /// they might see double prompts.
         case installedWithSiblings(siblingCommands: [String])
+        /// Written by an earlier version: some events or options are missing.
+        case outdated
     }
 
     enum InstallError: LocalizedError {
@@ -146,6 +148,7 @@ enum ClaudeCodeHookInstaller {
         let settings = (try? loadSettings()) ?? [:]
         let referenced = settingsReferenceOurHook(settings)
         if !referenced { return .notInstalled }
+        if !isUpToDate(settings) { return .outdated }
         let siblings = siblingCommandsAlongsideOurs(in: settings)
         return siblings.isEmpty ? .installed : .installedWithSiblings(siblingCommands: siblings)
     }
@@ -161,7 +164,7 @@ enum ClaudeCodeHookInstaller {
 
     // MARK: - settings.json mutations
 
-    private typealias Settings = [String: Any]
+    typealias Settings = [String: Any]
 
     private static func mutateSettings(_ change: (inout Settings) -> Void) throws {
         var settings = try loadSettings()
@@ -213,25 +216,40 @@ enum ClaudeCodeHookInstaller {
     /// the same hook key are preserved. Also sweeps legacy hook keys (e.g.
     /// the old PreToolUse entry) so we never leave a stale Brow reference
     /// behind after a hook-event migration.
-    private static func attachOurHook(to settings: inout Settings, binaryPath: String) {
+    static func attachOurHook(to settings: inout Settings, binaryPath: String) {
         var hooks = (settings["hooks"] as? Settings) ?? [:]
 
         // 1. Strip any existing Brow reference, anywhere in the hooks dict.
         sweepOurHook(from: &hooks)
 
         // 2. Re-attach under the currently-covered hook names.
-        for hookName in coveredHooks {
-            var bucket = (hooks[hookName] as? [Any]) ?? []
-            bucket.append([
-                "matcher": "*",
-                "hooks": [[
-                    "type": "command",
-                    "command": hookCommand(binaryPath: binaryPath)
-                ]]
-            ] as [String: Any])
-            hooks[hookName] = bucket
+        for subscription in subscriptions {
+            var bucket = (hooks[subscription.event] as? [Any]) ?? []
+            bucket.append(["matcher": "*", "hooks": [entry(for: subscription, binaryPath: binaryPath)]] as [String: Any])
+            hooks[subscription.event] = bucket
         }
         settings["hooks"] = hooks
+    }
+
+    private static func entry(for subscription: Subscription, binaryPath: String) -> [String: Any] {
+        var entry: [String: Any] = ["type": "command", "command": hookCommand(binaryPath: binaryPath)]
+        if subscription.async { entry["async"] = true }
+        if let timeout = subscription.timeout { entry["timeout"] = timeout }
+        return entry
+    }
+
+    /// Whether every subscription is there the way this version writes it.
+    static func isUpToDate(_ settings: Settings) -> Bool {
+        let hooks = settings["hooks"] as? Settings ?? [:]
+        return subscriptions.allSatisfy { subscription in
+            (hooks[subscription.event] as? [[String: Any]] ?? [])
+                .flatMap { $0["hooks"] as? [[String: Any]] ?? [] }
+                .contains {
+                    $0["command"] as? String == currentHookCommand
+                        && ($0["async"] as? Bool ?? false) == subscription.async
+                        && $0["timeout"] as? Int == subscription.timeout
+                }
+        }
     }
 
     /// Identifies a hook entry as Brow's own — the managed-binary command,
@@ -253,16 +271,19 @@ enum ClaudeCodeHookInstaller {
         }
     }
 
-    /// Removes every entry whose nested `command` field matches Brow's
-    /// inline command or the legacy script path, across all hook event
-    /// keys. Empty buckets get pruned. Mutates in place.
+    /// Removes every command that matches Brow's inline command or the legacy
+    /// script path, across all hook event keys. A command of the user's in the same
+    /// entry stays. Empty entries and buckets get pruned. Mutates in place.
     private static func sweepOurHook(from hooks: inout Settings) {
         for hookName in Array(hooks.keys) {
             guard var bucket = hooks[hookName] as? [Any] else { continue }
-            bucket.removeAll { entry in
-                guard let dict = entry as? [String: Any],
-                      let inner = dict["hooks"] as? [[String: Any]] else { return false }
-                return inner.contains { isOurCommand(($0["command"] as? String) ?? "") }
+            bucket = bucket.compactMap { entry in
+                guard var dict = entry as? [String: Any],
+                      let inner = dict["hooks"] as? [[String: Any]] else { return entry }
+                let others = inner.filter { !isOurCommand(($0["command"] as? String) ?? "") }
+                guard others.count < inner.count else { return entry }
+                dict["hooks"] = others
+                return others.isEmpty ? nil : dict
             }
             if bucket.isEmpty {
                 hooks.removeValue(forKey: hookName)
@@ -274,7 +295,7 @@ enum ClaudeCodeHookInstaller {
 
     private static func settingsReferenceOurHook(_ settings: Settings) -> Bool {
         guard let hooks = settings["hooks"] as? Settings else { return false }
-        for hookName in coveredHooks {
+        for hookName in subscriptions.map(\.event) {
             guard let bucket = hooks[hookName] as? [Any] else { continue }
             for entry in bucket {
                 guard let dict = entry as? [String: Any],
@@ -293,7 +314,7 @@ enum ClaudeCodeHookInstaller {
     private static func siblingCommandsAlongsideOurs(in settings: Settings) -> [String] {
         guard let hooks = settings["hooks"] as? Settings else { return [] }
         var siblings: Set<String> = []
-        for hookName in coveredHooks {
+        for hookName in subscriptions.map(\.event) {
             guard let bucket = hooks[hookName] as? [Any] else { continue }
             for entry in bucket {
                 guard let dict = entry as? [String: Any],
@@ -350,6 +371,7 @@ enum ManagedHookBinary {
             && (try? Data(contentsOf: bundled)) == (try? Data(contentsOf: installed))
         if upToDate {
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: installed.path)
+            linkCommand()
             return installed
         }
         // Rename over the old copy instead of delete + copy: a hook that fires
@@ -362,7 +384,18 @@ enum ManagedHookBinary {
         guard rename(staged.path, installed.path) == 0 else {
             throw CocoaError(.fileWriteUnknown)
         }
+        linkCommand()
         return installed
+    }
+
+    /// The same program under the name people type, see `ActivityCommand`.
+    static var commandURL: URL { installedURL.deletingLastPathComponent().appendingPathComponent("brow") }
+
+    private static func linkCommand() {
+        let fm = FileManager.default
+        guard (try? fm.destinationOfSymbolicLink(atPath: commandURL.path)) != installedURL.lastPathComponent else { return }
+        try? fm.removeItem(at: commandURL)
+        try? fm.createSymbolicLink(atPath: commandURL.path, withDestinationPath: installedURL.lastPathComponent)
     }
 
     /// Brings an already-installed hook up to date after an app update. Does

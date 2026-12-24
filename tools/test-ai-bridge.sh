@@ -13,16 +13,18 @@
 #   ./tools/test-ai-bridge.sh write                   # Write Permission Request
 #   ./tools/test-ai-bridge.sh user-prompt "what you want Claude to do"
 #                                                    # UserPromptSubmit
-#   ./tools/test-ai-bridge.sh notification            # Toast
+#   ./tools/test-ai-bridge.sh notification            # ignored by Brow
 #   ./tools/test-ai-bridge.sh ask                     # AskUserQuestion
+#   ./tools/test-ai-bridge.sh work                    # a tool, two agents, a task list
+#   ./tools/test-ai-bridge.sh fail                    # the turn ends with an API error
 #   ./tools/test-ai-bridge.sh stop                    # Claude is done
 #   ./tools/test-ai-bridge.sh session-end             # close session
 #   ./tools/test-ai-bridge.sh all                     # session-start + prompt + bash + edit + stop + session-end
 #
 # Notes:
-# - `bash`, `edit`, `write` block until you click Allow/Deny in the notch
-#   (or the bridge's 55s timeout fires). Run them in another terminal if
-#   you want to keep the script free.
+# - `bash`, `edit`, `write` and `ask` block until you answer in the notch.
+#   Ctrl-C takes the request away, like Esc in Claude Code.
+# - A saved rule in ~/.brow/rules.json answers without asking.
 # - Override the session id with `SID=my-id ./tools/test-ai-bridge.sh ...`
 
 set -u
@@ -43,7 +45,7 @@ post() {
     local resp
     # Long timeout for PermissionRequest since the bridge blocks until
     # the user decides.
-    resp=$(curl -sS --max-time 90 \
+    resp=$(curl -sS \
         -H 'Content-Type: application/json' \
         -X POST "$BRIDGE/event" \
         -d "$payload") || {
@@ -81,7 +83,7 @@ JSON
 permission_bash() {
     bold "PermissionRequest — Bash"
     gray "Notch should open with the Approve section showing the command."
-    gray "Press ⌘Y allow, ⌘N deny, or wait 55s for timeout."
+    gray "⌘↩ allows, ⌘⎋ denies."
     post "PermissionRequest" "$(cat <<JSON
 {
   "hook_event_name": "PermissionRequest",
@@ -178,7 +180,7 @@ JSON
 }
 
 ask_user_question() {
-    bold "AskUserQuestion (rendered via Notification + auto-allow)"
+    bold "AskUserQuestion"
     post "PermissionRequest" "$(cat <<JSON
 {
   "hook_event_name": "PermissionRequest",
@@ -197,6 +199,25 @@ ask_user_question() {
 }
 JSON
     )"
+}
+
+work() {
+    bold "Live work: a tool call, two agents, a task list"
+    local base="\"session_id\": \"$SID\", \"cwd\": \"$CWD\""
+    post "PreToolUse" "{\"hook_event_name\":\"PreToolUse\",$base,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm test\",\"description\":\"Run the tests\"}}"
+    post "SubagentStart" "{\"hook_event_name\":\"SubagentStart\",$base,\"agent_id\":\"a1\",\"agent_type\":\"Explore\"}"
+    post "SubagentStart" "{\"hook_event_name\":\"SubagentStart\",$base,\"agent_id\":\"a2\",\"agent_type\":\"code-reviewer\"}"
+    local id
+    for id in 1 2 3; do
+        post "PostToolUse" "{\"hook_event_name\":\"PostToolUse\",$base,\"tool_name\":\"TaskCreate\",\"tool_input\":{\"subject\":\"Step $id\"},\"tool_response\":{\"task\":{\"id\":\"$id\",\"subject\":\"Step $id\"}}}"
+    done
+    post "PostToolUse" "{\"hook_event_name\":\"PostToolUse\",$base,\"tool_name\":\"TaskUpdate\",\"tool_input\":{\"taskId\":\"1\",\"status\":\"completed\"}}"
+    post "PostToolUse" "{\"hook_event_name\":\"PostToolUse\",$base,\"tool_name\":\"TaskUpdate\",\"tool_input\":{\"taskId\":\"2\",\"status\":\"in_progress\"}}"
+}
+
+fail_event() {
+    bold "StopFailure"
+    post "StopFailure" "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"$SID\",\"cwd\":\"$CWD\",\"error\":\"rate_limit\"}"
 }
 
 stop_event() {
@@ -233,6 +254,8 @@ run_all() {
     sleep 0.3
     user_prompt all "build a login screen with email + password"; echo
     sleep 0.3
+    work; echo
+    sleep 0.3
     permission_bash; echo
     sleep 0.3
     permission_edit; echo
@@ -253,8 +276,10 @@ Scenarios:
   bash             Bash PermissionRequest (blocks until you decide)
   edit             Edit PermissionRequest with diff (blocks)
   write            Write PermissionRequest (blocks)
-  notification     Toast notification
-  ask              AskUserQuestion (renders the Ask section)
+  notification     Notification (Brow ignores it)
+  ask              AskUserQuestion (blocks until you answer)
+  work             A tool call, two agents and a task list
+  fail             The turn ends with an API error
   stop             Stop event ("Claude is done")
   session-end      Close the fake session
   all              Run a typical sequence end-to-end
@@ -278,6 +303,8 @@ case "${1:-}" in
     write)          permission_write ;;
     notification)   notification ;;
     ask)            ask_user_question ;;
+    work)           work ;;
+    fail)           fail_event ;;
     stop)           stop_event ;;
     session-end)    session_end ;;
     all)            run_all ;;

@@ -2,15 +2,12 @@ import Foundation
 
 /// The single source of truth for all `AgentSession` mutations. A pure
 /// reducer, ported from Open Island's `SessionState.apply` and trimmed to
-/// Brow's 8-case `AgentEvent` (Tasks 1.2-1.4).
+/// Brow's `AgentEvent`.
 ///
 /// PURITY (hard constraint): no `Date()`/`Date.now`, no randomness, no I/O,
 /// no singletons. Every mutation driven by `apply(_:)` reads its timestamp
-/// off the incoming event. `resolvePermission`/`answerQuestion` are directly
-/// invoked (not event-sourced) and have no event to read a timestamp off,
-/// so the caller supplies one explicitly (`at timestamp: Date`) rather than
-/// this reducer reaching for `Date()`. This purity is what makes the whole
-/// session lifecycle unit-testable without wall-clock flakiness — see
+/// off the incoming event. This purity is what makes the whole session
+/// lifecycle unit-testable without wall-clock flakiness — see
 /// `BrowTests/SessionStateTests.swift`.
 struct SessionState: Equatable, Sendable {
     var sessionsByID: [String: AgentSession]
@@ -66,7 +63,8 @@ struct SessionState: Equatable, Sendable {
         switch event {
         case let .sessionStarted(payload):
             let previous = sessionsByID[payload.sessionID]
-            let turnGoesOn = payload.keepsTurn == true && previous?.phase == .running
+            let turnGoesOn = payload.keepsTurn == true
+                && (previous?.phase == .running || previous?.phase.requiresAttention == true)
             var session = AgentSession(
                 id: payload.sessionID,
                 title: payload.title,
@@ -88,6 +86,15 @@ struct SessionState: Equatable, Sendable {
             session.isSessionEnded = false
             session.isProcessAlive = true
             session.processNotSeenCount = 0
+            if let previous {
+                // Their hooks still wait; the store tells when they do not.
+                session.asks = previous.asks
+                if payload.keepsTurn == true {
+                    session.work = previous.work
+                    session.failure = previous.failure
+                }
+                session.settle(otherwise: session.phase)
+            }
             upsert(session)
 
         case let .activityUpdated(payload):
@@ -95,18 +102,25 @@ struct SessionState: Equatable, Sendable {
                 return
             }
 
-            let keepsPendingApproval = payload.phase == .running
-                && session.phase == .waitingForApproval
-                && session.permissionRequest != nil
-            let keepsPendingQuestion = payload.phase == .running
-                && session.phase == .waitingForAnswer
-                && session.questionPrompt != nil
-
-            if !(keepsPendingApproval || keepsPendingQuestion) {
+            // A turn goes on when the agents it waited for report back; a prompt
+            // to a session at rest starts a new one, as does the first one Brow sees.
+            if payload.phase == .running,
+               session.phase == .idle || session.phase == .completed || session.work.turnStartedAt == nil {
+                if payload.isFromUser != false || !session.work.waitedForAgents || session.work.turnStartedAt == nil {
+                    session.work.turnStartedAt = payload.timestamp
+                }
+                session.work.commands = []
+                session.failure = nil
+            }
+            if payload.phase == .running {
+                session.work.turnEnded = false
+                session.work.waitedForAgents = false
+            }
+            // Progress says nothing about a request that is still open.
+            if payload.phase != .running { session.asks = [] }
+            if session.asks.isEmpty {
                 session.phase = payload.phase
                 session.summary = payload.summary
-                if payload.phase != .waitingForApproval { session.permissionRequest = nil }
-                if payload.phase != .waitingForAnswer { session.questionPrompt = nil }
             }
 
             session.title = SessionState.backfilledTitle(current: session.title, incoming: payload.title)
@@ -118,10 +132,9 @@ struct SessionState: Equatable, Sendable {
                 return
             }
 
-            session.phase = .waitingForApproval
-            session.summary = payload.request.summary
-            session.permissionRequest = payload.request
-            session.questionPrompt = nil
+            session.enqueue(PendingAsk(
+                content: .permission(payload.request), askedAt: payload.timestamp, agentID: payload.agentID
+            ))
             session.title = SessionState.backfilledTitle(current: session.title, incoming: payload.title)
             session.updatedAt = payload.timestamp
             upsert(session)
@@ -131,10 +144,9 @@ struct SessionState: Equatable, Sendable {
                 return
             }
 
-            session.phase = .waitingForAnswer
-            session.summary = payload.prompt.title
-            session.questionPrompt = payload.prompt
-            session.permissionRequest = nil
+            session.enqueue(PendingAsk(
+                content: .question(payload.prompt), askedAt: payload.timestamp, agentID: payload.agentID
+            ))
             session.updatedAt = payload.timestamp
             upsert(session)
 
@@ -151,13 +163,34 @@ struct SessionState: Equatable, Sendable {
                 return
             }
 
-            session.phase = .completed
+            let agents = payload.runningAgents ?? []
             session.summary = payload.summary
-            session.permissionRequest = nil
-            session.questionPrompt = nil
+            session.failure = payload.failure
+            session.work.activity = nil
+            session.work.turnEnded = true
+            session.work.waitedForAgents = !agents.isEmpty
+            session.work.lastTurn = session.work.turnStartedAt.map { payload.timestamp.timeIntervalSince($0) }
+            // The hook lists what is really left; what was counted before may
+            // include agents that were stopped without a word. Keep what is
+            // known about the ones that go on.
+            session.work.agents = agents.map { agent in
+                session.work.agents.first { $0.id == agent.id } ?? agent
+            }
+            session.work.commands = payload.runningCommands ?? []
             session.updatedAt = payload.timestamp
+
             if payload.isSessionEnd == true {
                 session.isSessionEnded = true
+                session.asks = []
+                session.phase = .completed
+            } else {
+                // Requests from subagents outlive the turn that started them.
+                session.asks.removeAll { $0.agentID == nil }
+                if payload.isInterrupt == true {
+                    session.settle(otherwise: .idle)
+                } else {
+                    session.settle(otherwise: agents.isEmpty || payload.failure != nil ? .completed : .running)
+                }
             }
             if let message = payload.lastAssistantMessage {
                 session.claudeMetadata = ClaudeSessionMetadata(lastAssistantMessage: message).merged(onto: session.claudeMetadata)
@@ -195,14 +228,41 @@ struct SessionState: Equatable, Sendable {
                 return
             }
 
-            guard session.phase == .waitingForApproval || session.phase == .waitingForAnswer else {
+            guard session.phase.requiresAttention else { return }
+
+            session.asks.removeAll { payload.askID == nil || $0.id == payload.askID }
+            // The turn, and the last agent too, may have ended in the meantime.
+            session.settle(otherwise: session.work.turnEnded && session.work.agents.isEmpty ? .completed : .running)
+            if session.asks.isEmpty { session.summary = payload.summary }
+            session.updatedAt = payload.timestamp
+            upsert(session)
+
+        case let .workUpdated(payload):
+            // Claude Code runs agents of its own after a turn. The end of one says
+            // nothing about a session that is unknown or at rest.
+            if case .agentStopped = payload.change {
+                guard let known = sessionsByID[payload.sessionID] else { return }
+                guard known.phase == .running || known.phase.requiresAttention else {
+                    sessionsByID[payload.sessionID]?.work.apply(payload.change)
+                    return
+                }
+            }
+            guard var session = upsertedSession(id: payload.sessionID, timestamp: payload.timestamp) else {
                 return
             }
 
-            session.phase = .running
-            session.summary = payload.summary
-            session.permissionRequest = nil
-            session.questionPrompt = nil
+            // These reports come from hooks that run beside the agent, so one can
+            // arrive after the turn it belongs to has ended. It must not start
+            // the session up again.
+            if case .toolStarted = payload.change, !(session.phase == .running || session.phase.requiresAttention) {
+                return
+            }
+            session.work.apply(payload.change)
+            if case .agentStopped = payload.change, session.phase == .running, session.work.turnEnded,
+               session.work.agents.isEmpty {
+                session.phase = .completed
+            }
+            session.title = SessionState.backfilledTitle(current: session.title, incoming: payload.title)
             session.updatedAt = payload.timestamp
             upsert(session)
         }
@@ -230,46 +290,6 @@ struct SessionState: Equatable, Sendable {
             isHookManaged: true,
             isProcessAlive: true
         )
-    }
-
-    // MARK: - Directly-invoked mutations (no event, caller supplies timestamp)
-
-    mutating func resolvePermission(sessionID: String, _ resolution: PermissionResolution, at timestamp: Date) {
-        guard var session = sessionsByID[sessionID] else {
-            return
-        }
-
-        session.permissionRequest = nil
-
-        switch resolution {
-        case .allowOnce:
-            session.phase = .running
-            session.summary = "Permission approved. \(session.tool.displayName) continued the tool."
-        case .deny:
-            session.phase = .completed
-            session.summary = "Permission denied."
-        }
-
-        session.updatedAt = timestamp
-        upsert(session)
-    }
-
-    mutating func answerQuestion(sessionID: String, answers: [String: String], at timestamp: Date) {
-        guard var session = sessionsByID[sessionID] else {
-            return
-        }
-
-        session.questionPrompt = nil
-        session.phase = .running
-
-        let renderedAnswers = answers.keys.sorted().compactMap { key -> String? in
-            guard let value = answers[key], !value.isEmpty else { return nil }
-            return "\(key): \(value)"
-        }.joined(separator: " · ")
-
-        session.summary = renderedAnswers.isEmpty ? "Answered the question." : "Answered: \(renderedAnswers)"
-        session.updatedAt = timestamp
-        upsert(session)
     }
 
     // MARK: - Reconciliation / liveness
@@ -346,5 +366,28 @@ struct SessionState: Equatable, Sendable {
 
     private mutating func upsert(_ session: AgentSession) {
         sessionsByID[session.id] = session
+    }
+}
+
+private extension AgentSession {
+    /// Puts a request at the end of the line. The one on screen stays there, so
+    /// it cannot change under the pointer.
+    mutating func enqueue(_ ask: PendingAsk) {
+        asks.removeAll { $0.id == ask.id }
+        asks.append(ask)
+        settle(otherwise: phase)
+    }
+
+    /// The phase follows from the requests, and only without any from `rest`.
+    mutating func settle(otherwise rest: SessionPhase) {
+        guard let ask = asks.first else {
+            phase = rest
+            return
+        }
+        phase = ask.phase
+        switch ask.content {
+        case let .permission(request): summary = request.summary
+        case let .question(prompt): summary = prompt.title
+        }
     }
 }

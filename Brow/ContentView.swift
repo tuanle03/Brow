@@ -27,13 +27,14 @@ struct ContentView: View {
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
-    /// Per-screen memo: was *this* screen's notch already open when AI
-    /// auto-expansion kicked in? Each screen tracks this independently so
-    /// every screen can decide for itself whether to close on collapse —
-    /// the global `coordinator.aiAutoExpanded` flag would otherwise be
-    /// cleared by whichever screen fires onChange first, leaving the
-    /// others stuck open.
-    @State private var notchWasOpenBeforeAI: Bool = false
+    @ObservedObject private var attention = AttentionCenter.shared
+    /// The tab to go back to once the panel is no longer needed. Set only while
+    /// this display's panel shows something the user did not open it for.
+    @State private var viewBeforeAttention: NotchViews?
+    /// Whether that opened the panel, or it was open already.
+    @State private var openedForAttention = false
+    /// When the open panel last changed what its AI tab shows.
+    @State private var surfaceShownAt = Date.distantPast
 
     /// External-display HUDs carry the UUID of the screen under the pointer;
     /// every other sneak peek has no target and shows on all screens.
@@ -45,9 +46,7 @@ struct ContentView: View {
     /// Task 2.7: brief `.approved`/`.denied` flash for the v8 closed pill's
     /// `.mascot` case, set from `claudeStore.recentlyResolved` (still the
     /// live source of truth for decisions) and self-cleared back to nil
-    /// (→ `.idle`) after `mascotFlashDuration` — mirrors the `hoverTask`/
-    /// `notchWasOpenBeforeAI` self-cancelling `Task` idiom already used in
-    /// this file rather than adding a new timer abstraction.
+    /// (→ `.idle`) after `mascotFlashDuration`.
     @State private var mascotFlashState: BrowMascot.MascotState?
     @State private var mascotFlashTask: Task<Void, Never>?
     private let mascotFlashDuration: Duration = .seconds(1.2)
@@ -221,8 +220,9 @@ struct ContentView: View {
                 content: content,
                 height: capsule.height,
                 albumArtNamespace: albumArtNamespace,
-                session: v8AttentionSession(for: content) ?? AIAppModel.shared.runningSessions.first,
-                attentionCount: v8AttentionCount,
+                session: v8AttentionSession(for: content),
+                attentionCount: AIAppModel.shared.waitingCount,
+                running: AIAppModel.shared.onlyRunning,
                 mascotState: mascotFlashState ?? .idle
             )
         }
@@ -284,7 +284,7 @@ struct ContentView: View {
                         // is waiting on the user AND the notch is open.
                         // No border in closed state, no border once the
                         // queue is empty.
-                        if claudeStore.shouldAutoExpand && vm.notchState == .open {
+                        if !claudeStore.pending.isEmpty && vm.notchState == .open {
                             rainbowNotchHalo
                                 .allowsHitTesting(false)
                                 .transition(.opacity)
@@ -438,8 +438,17 @@ struct ContentView: View {
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environmentObject(vm)
-        .onChange(of: claudeStore.shouldAutoExpand) { _, shouldExpand in
-            handleAIAutoExpansionChange(shouldExpand)
+        .onChange(of: attention.alerts) { openForAttention() }
+        .onChange(of: attention.wantsPanel) { _, wantsPanel in
+            if !wantsPanel { closeAfterAttention() }
+        }
+        .onChange(of: vm.notchState) { _, state in
+            if state == .closed { panelClosed() }
+            surfaceShownAt = Date()
+        }
+        .onChange(of: currentIslandSurface) { surfaceShownAt = Date() }
+        .onChange(of: AIAppModel.shared.isDrafting) { _, isDrafting in
+            if !isDrafting { draftEnded() }
         }
         .onChange(of: claudeStore.recentlyResolved.first?.id) { _, newID in
             handleDecisionResolved(newID)
@@ -527,7 +536,8 @@ struct ContentView: View {
                               content: v8ClosedPillContent,
                               albumArtNamespace: albumArtNamespace,
                               attentionSession: v8AttentionSession(for: v8ClosedPillContent),
-                              attentionCount: v8AttentionCount,
+                              attentionCount: AIAppModel.shared.waitingCount,
+                              progress: AIAppModel.shared.onlyRunning?.progress,
                               mascotState: mascotFlashState ?? .idle,
                               height: vm.closedNotchSize.height,
                               // On a notched screen this IS the cutout width.
@@ -601,19 +611,6 @@ struct ContentView: View {
                             },
                             maxContentHeight: openSurfaceMaxHeight
                         )
-                        // Auto-dismiss the completion card ~5s after it
-                        // appears (the old store toast's timer, moved to
-                        // the surface). `.task(id:)` cancels/restarts when
-                        // the surface changes, so a resolved card's timer
-                        // is torn down the moment the surface flips away.
-                        .task(id: currentIslandSurface) {
-                            guard case let .completionCard(sessionID) = currentIslandSurface else { return }
-                            try? await Task.sleep(for: .seconds(5))
-                            guard !Task.isCancelled,
-                                  let session = AIAppModel.shared.state.sessionsByID[sessionID]
-                            else { return }
-                            AIAppModel.shared.dismissCompletion(session)
-                        }
                     case .home:
                         NotchHomeView(albumArtNamespace: albumArtNamespace)
                     case .shelf:
@@ -650,25 +647,17 @@ struct ContentView: View {
     }
 
     private func doOpen() {
-        // While any session needs the user (approval / question), EVERY
-        // reopen route — click, hover, gesture — must land on the AI surface
-        // so the actionable card is visible, mirroring the auto-expand path
-        // (`handleAIAutoExpansionChange`). Without this a manual reopen lands
-        // on the restored prior tab (home/shelf), where `IslandSurfaceView`
-        // isn't mounted, and the still-pending question/approval card looks
-        // like it vanished. The card state itself is never cleared on
-        // collapse — only answering or the 55s timeout resolves it.
-        if hasPendingAttention {
+        // Whichever way the panel opens, a request or the news in the closed
+        // island is what the user is after.
+        if AIAppModel.shared.waitingCount > 0 || attention.finished != nil {
             coordinator.currentView = .ai
         }
+        AIAppModel.shared.activities.prune(now: Date())
+        attention.dismissFinished()
         withAnimation(animationSpring) {
             vm.open()
         }
     }
-
-    /// True while any island-visible session requires the user's attention
-    /// (waiting for approval or an answer). Same filter as `v8AttentionCount`.
-    private var hasPendingAttention: Bool { v8AttentionCount > 0 }
 
     // MARK: - Rainbow halo
 
@@ -713,103 +702,73 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Claude Code auto-expansion
+    // MARK: - Opening for a request
 
-    /// Drives the notch open / closed in response to Claude Code activity.
-    /// Multi-screen safe: every screen runs this independently and acts on
-    /// *its own* `vm`. Global UI state (saved tab, the `aiAutoExpanded`
-    /// flag) lives on the singleton coordinator — whichever screen sees
-    /// the transition first does the global cleanup; subsequent screens
-    /// observe the now-cleared global state but still close their own
-    /// notch via the per-screen `notchWasOpenBeforeAI` memo.
-    private func handleAIAutoExpansionChange(_ shouldExpand: Bool) {
-        if shouldExpand {
-            // Per-screen memo before any state mutation.
-            notchWasOpenBeforeAI = (vm.notchState == .open)
-
-            // Global save — first screen wins, the rest are no-ops.
-            if !coordinator.aiAutoExpanded {
-                coordinator.viewBeforeAIAutoExpansion = coordinator.currentView
-                coordinator.aiAutoExpanded = true
-            }
-            withAnimation(.smooth) {
-                coordinator.currentView = .ai
-            }
-            if vm.notchState == .closed {
-                doOpen()
-            }
-        } else {
-            // A completion card showing right now is about to lose its
-            // `.task(id:)` auto-dismiss timer below — collapsing the notch
-            // (or the global cleanup flipping `coordinator.currentView`
-            // away from `.ai`) tears down `IslandSurfaceView` before its 5s
-            // sleep finishes, so `dismissCompletion` never runs. Record the
-            // dismissal now, while the surface is still resolvable, so the
-            // same completion doesn't re-present on the next manual AI-tab
-            // open (checked before any state mutation below).
-            if coordinator.currentView == .ai,
-               case let .completionCard(sessionID) = currentIslandSurface,
-               let session = AIAppModel.shared.state.sessionsByID[sessionID] {
-                AIAppModel.shared.dismissCompletion(session)
-            }
-
-            // Per-screen close — runs on every screen regardless of who
-            // cleared the global flag. Critically, this is independent
-            // of `coordinator.currentView` because the first screen will
-            // mutate that to the restore-tab before the others observe
-            // the change — checking `currentView == .ai` here would race
-            // and leave the remaining screens stuck open.
-            if !notchWasOpenBeforeAI && vm.notchState == .open {
-                withAnimation(animationSpring) {
-                    vm.close()
-                }
-            }
-            notchWasOpenBeforeAI = false
-
-            // Global cleanup — first screen wins, the rest see the flag
-            // already cleared and skip.
-            if coordinator.aiAutoExpanded {
-                let restoreTo = coordinator.viewBeforeAIAutoExpansion ?? .home
-                coordinator.aiAutoExpanded = false
-                coordinator.viewBeforeAIAutoExpansion = nil
-                if coordinator.currentView == .ai {
-                    withAnimation(.smooth) {
-                        coordinator.currentView = restoreTo
-                    }
-                }
-            }
+    /// Opens on the display in use when the alert came. The others show it in the
+    /// closed island.
+    private func openForAttention() {
+        guard attention.wantsPanel, attention.screenUUID == vm.screenUUID else { return }
+        if viewBeforeAttention == nil { viewBeforeAttention = coordinator.currentView }
+        withAnimation(.smooth) { coordinator.currentView = .ai }
+        if vm.notchState == .closed {
+            openedForAttention = true
+            // Not `doOpen`: that is the user opening the panel.
+            withAnimation(animationSpring) { vm.open() }
         }
     }
 
-    // MARK: - Task 2.7: v8 surface mount
+    /// Puts everything back the way it was before `openForAttention`.
+    private func closeAfterAttention() {
+        guard viewBeforeAttention != nil, vm.notchState == .open, !AIAppModel.shared.isDrafting else { return }
+        // Someone reading what just finished closes the panel by leaving it.
+        if isHovering, case .completionCard = currentIslandSurface { return }
+        if openedForAttention {
+            withAnimation(animationSpring) { vm.close() }
+        } else {
+            restoreView()
+        }
+    }
 
-    /// Which v8 card the open `.ai` tab shows right now. Kept here rather
-    /// than as an `AIAppModel` computed property so Core stays free of a
-    /// `ClaudeCodeStore` dependency (`AIAppModel` is an additive pure
-    /// mirror per Task 1.7's doc comment) — this is the one place that's
-    /// allowed to read both.
-    ///
-    /// - An attention-requiring session (approval/question) always wins,
-    ///   most-recently-updated first — same tiebreak as
-    ///   `AIAppModel.closedPillContent`.
-    /// - Else, a session that JUST finished shows its completion card,
-    ///   driven off `AIAppModel.completionCardSession(now:)` (a recently
-    ///   completed, non-stale, not-yet-dismissed session) rather than
-    ///   `claudeStore`'s `.stopped` toast — the `.task(id:)` on the surface
-    ///   view below auto-dismisses it after 5s (`dismissCompletion`).
-    /// - Else, the session list.
+    /// The panel was held open for a text that is now sent or deleted.
+    private func draftEnded() {
+        guard vm.notchState == .open, !attention.wantsPanel else { return }
+        if viewBeforeAttention != nil {
+            closeAfterAttention()
+        } else if !vm.isMouseHovering() {
+            // Long enough to start over.
+            handleHover(false, after: .seconds(1.5))
+        }
+    }
+
+    private func restoreView() {
+        if let view = viewBeforeAttention, coordinator.currentView == .ai {
+            withAnimation(.smooth) { coordinator.currentView = view }
+        }
+        viewBeforeAttention = nil
+        openedForAttention = false
+    }
+
+    private func panelClosed() {
+        if let window = NSApp.keyWindow as? BrowSkyLightWindow, window.screen?.displayUUID == vm.screenUUID {
+            window.returnKeyboard()
+        }
+        // The panel opens with a finished turn only until the user has seen it.
+        // One that came up as the panel closed was not seen.
+        if coordinator.currentView == .ai, Date().timeIntervalSince(surfaceShownAt) > 1,
+           case let .completionCard(sessionID) = currentIslandSurface,
+           let session = AIAppModel.shared.state.sessionsByID[sessionID] {
+            AIAppModel.shared.dismissCompletion(session)
+        }
+        restoreView()
+    }
+
+    /// What the opened AI tab shows: the request that waits longest, else a turn
+    /// that just finished, else the list.
     private var currentIslandSurface: IslandSurface {
         let model = AIAppModel.shared
-        if let attention = model.state.sessionsByID.values
-            .filter(\.isVisibleInIsland)
-            .filter(\.phase.requiresAttention)
-            .max(by: { $0.updatedAt < $1.updatedAt })
-        {
-            switch attention.phase {
-            case .waitingForApproval: return .approvalCard(sessionID: attention.id)
-            case .waitingForAnswer:   return .questionCard(sessionID: attention.id)
-            default: break
-            }
+        if let waiting = model.waitingSessions.first {
+            return waiting.phase == .waitingForAnswer
+                ? .questionCard(sessionID: waiting.id) : .approvalCard(sessionID: waiting.id)
         }
         if let completed = model.completionCardSession(now: Date()) {
             return .completionCard(sessionID: completed.id)
@@ -833,21 +792,15 @@ struct ContentView: View {
         return AIAppModel.shared.closedPillContent(
             musicPlaying: songPeek
                 || ((musicManager.isPlaying || !musicManager.isPlayerIdle) && coordinator.musicLiveActivityEnabled),
-            mascotEnabled: showNotHumanFace && Defaults[.selectedIdleVisualizer] == nil
+            mascotEnabled: showNotHumanFace && Defaults[.selectedIdleVisualizer] == nil,
+            finished: attention.finished
         )
     }
 
-    /// The session backing an `.attention` pill, and how many sessions are
-    /// currently tied for that slot (`V8ClosedPill`'s trailing count badge).
+    /// The session behind an `.attention` pill.
     private func v8AttentionSession(for content: ClosedPillContent) -> AgentSession? {
         guard case let .attention(sessionID) = content else { return nil }
         return AIAppModel.shared.state.sessionsByID[sessionID]
-    }
-
-    private var v8AttentionCount: Int {
-        AIAppModel.shared.state.sessionsByID.values
-            .filter { $0.isVisibleInIsland && $0.phase.requiresAttention }
-            .count
     }
 
     /// Fires a brief `.approved`/`.denied` mascot flash whenever a new
@@ -863,7 +816,7 @@ struct ContentView: View {
         switch outcome {
         case .decided(.deny):  flash = .denied
         case .decided:         flash = .approved
-        case .timedOut:        return
+        case .withdrawn:       return
         }
         mascotFlashTask?.cancel()
         mascotFlashState = flash
@@ -876,7 +829,7 @@ struct ContentView: View {
 
     // MARK: - Hover Management
 
-    private func handleHover(_ hovering: Bool) {
+    private func handleHover(_ hovering: Bool, after delay: Duration = .milliseconds(180)) {
         if coordinator.firstLaunch { return }
         hoverTask?.cancel()
         
@@ -907,7 +860,7 @@ struct ContentView: View {
             }
         } else {
             hoverTask = Task {
-                try? await Task.sleep(for: .milliseconds(180))
+                try? await Task.sleep(for: delay)
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
@@ -929,7 +882,8 @@ struct ContentView: View {
                         self.isHovering = false
                     }
 
-                    if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose {
+                    if self.vm.notchState == .open && !self.vm.isBatteryPopoverActive && !SharingStateManager.shared.preventNotchClose
+                        && !AIAppModel.shared.isDrafting {
                         self.vm.close()
                     }
                 }

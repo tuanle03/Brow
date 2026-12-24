@@ -73,7 +73,7 @@ final class ClaudeEventMappingTests: XCTestCase {
         XCTAssertEqual(payload.sessionID, "sess-abc123")
         XCTAssertEqual(payload.request.toolName, "Edit")
         XCTAssertEqual(payload.request.affectedPath, "/Users/tuan/project/foo.swift")
-        XCTAssertEqual(payload.request.suggestedUpdates.count, 2)
+        XCTAssertEqual(payload.request.suggestions.count, 2)
     }
 
     // Task 2.8b fix round 1: `permissionSummary`'s unmatched-tool fallback
