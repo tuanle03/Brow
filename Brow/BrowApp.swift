@@ -376,6 +376,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in AttentionCenter.shared.answerByShortcut { $0.decideByShortcut($1, as: .deny()) } }
         }
         AttentionCenter.shared.start()
+        DeviceBatteryCenter.shared.start()
 
         KeyboardShortcuts.onKeyDown(for: .toggleSneakPeek) { [weak self] in
             guard let self = self else { return }

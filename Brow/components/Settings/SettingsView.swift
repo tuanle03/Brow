@@ -6,6 +6,7 @@
 //
 
 import AVFoundation
+import CoreBluetooth
 import Defaults
 import EventKit
 import KeyboardShortcuts
@@ -461,6 +462,25 @@ struct GeneralSettings: View {
 }
 
 struct Charge: View {
+    @ObservedObject private var deviceBatteries = DeviceBatteryCenter.shared
+    @Default(.showPhoneBattery) private var showPhoneBattery
+    @Default(.knownPhones) private var knownPhones
+
+    private var bluetoothDenied: Bool {
+        !knownPhones.isEmpty && [.denied, .restricted].contains(CBCentralManager.authorization)
+    }
+
+    /// What keeps the iPhone from showing up, if anything.
+    private var phoneNote: String? {
+        if bluetoothDenied {
+            return "Brow may not use Bluetooth. An iPhone that is not charging can be missed."
+        }
+        if !deviceBatteries.canFindPhones {
+            return "This version of macOS does not let Brow find a new iPhone."
+        }
+        return knownPhones.isEmpty ? "Connect your iPhone with a cable once and choose Trust." : nil
+    }
+
     var body: some View {
         Form {
             Section {
@@ -482,6 +502,34 @@ struct Charge: View {
                 }
             } header: {
                 Text("Battery Information")
+            }
+            Section {
+                Defaults.Toggle(key: .showPhoneBattery) {
+                    Text("Show iPhone")
+                }
+                if showPhoneBattery, let note = phoneNote {
+                    HStack {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if bluetoothDenied {
+                            Button("Open Settings") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        }
+                    }
+                }
+                Defaults.Toggle(key: .showAccessoryBatteries) {
+                    Text("Show Bluetooth accessories")
+                }
+                Defaults.Toggle(key: .keepLowDevicesInNotch) {
+                    Text("Keep low devices in the closed notch")
+                }
+            } header: {
+                Text("Devices")
+            } footer: {
+                Text("Levels appear at the bottom of the opened notch. A device at \(DeviceBattery.lowLevel)% or less stays in the closed notch until it is charged.")
             }
         }
         .onAppear {

@@ -30,6 +30,8 @@ struct CapsulePill: View {
     /// The only running session or activity, if there is just one.
     var running: (title: String, progress: String?)?
     var mascotState: BrowMascot.MascotState = .idle
+    /// A phone or accessory that is about to run out.
+    var low: DeviceBattery?
 
     private var glyphSize: CGFloat { min(18, height - 2) }
 
@@ -59,6 +61,7 @@ struct CapsulePill: View {
             case .empty:
                 UnifiedBarsGlyph(mode: .idle, size: glyphSize, tint: IslandStatus.idle)
             }
+            if let low { LowDeviceBadge(device: low) }
         }
         .capsuleLine(height: height)
     }

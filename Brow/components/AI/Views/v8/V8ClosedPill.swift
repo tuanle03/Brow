@@ -38,6 +38,8 @@ struct V8ClosedPill: View {
     /// only thing left is a brief `.approved`/`.denied` flash right after a
     /// decision, else `.idle`. Computed by the caller.
     var mascotState: BrowMascot.MascotState = .idle
+    /// A phone or accessory that is about to run out.
+    var low: DeviceBattery?
 
     var height: CGFloat
     /// Width of this screen's cutout, kept free of content.
@@ -47,6 +49,11 @@ struct V8ClosedPill: View {
     /// marquee; glyphs only need 24pt. Both lanes are always equal so the
     /// reserved gap stays centered on the cutout.
     private var laneWidth: CGFloat {
+        guard low != nil else { return contentWidth }
+        return content == .empty ? LowDeviceBadge.width : contentWidth + 8 + LowDeviceBadge.width
+    }
+
+    private var contentWidth: CGFloat {
         switch content {
         case .lanes(music: true, _): 74
         case .finished: 92
@@ -62,7 +69,12 @@ struct V8ClosedPill: View {
             // included, and the other one would slide under the cutout.
             Color.clear.frame(width: laneWidth).overlay(alignment: .leading) { left }
             Color.clear.frame(width: notchWidth)
-            Color.clear.frame(width: laneWidth).overlay(alignment: .trailing) { right }
+            Color.clear.frame(width: laneWidth).overlay(alignment: .trailing) {
+                HStack(spacing: 8) {
+                    right
+                    if let low { LowDeviceBadge(device: low) }
+                }
+            }
         }
         .frame(width: notchedClosedPillWidth(notchWidth: notchWidth, laneWidth: laneWidth), height: height)
     }
