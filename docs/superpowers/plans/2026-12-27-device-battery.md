@@ -69,5 +69,6 @@
 - [x] CoreBluetooth and MobileDevice work with the hardened runtime and Brow's entitlements.
 - [ ] The installed app gets the Bluetooth permission (needs the user).
 - [x] A real headset (Sony ULT WEAR).
-- [ ] A real Bluetooth mouse or keyboard, and AirPods (needs the user).
+- [x] A real Bluetooth mouse (Logitech M720).
+- [ ] A real Bluetooth keyboard and AirPods.
 - [x] CPU at rest.
