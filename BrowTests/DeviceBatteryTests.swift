@@ -89,6 +89,15 @@ final class DeviceBatteryTests: XCTestCase {
         ])
     }
 
+    /// As macOS lists a Logitech M720: nothing about parts, presence or charging.
+    func testAccessoryWithFewDetails() {
+        let mouse = found([
+            "Type": "Accessory Source", "Name": "M720 Triathlon", "Accessory Category": "Mouse", "Transport Type": "Bluetooth LE",
+            "Current Capacity": 100, "Max Capacity": 100, "Power Source State": "Battery Power"
+        ])
+        XCTAssertEqual(mouse, [DeviceBattery(id: "M720 Triathlon", name: "M720 Triathlon", kind: .mouse, level: 100, readAt: now)])
+    }
+
     func testAirPodsShowTheLowerBudAndNotTheCase() {
         let pods = found(
             source("AirPods Pro", "Headphone", 70, part: "Left"), source("AirPods Pro", "Headphone", 55, part: "Right"),
