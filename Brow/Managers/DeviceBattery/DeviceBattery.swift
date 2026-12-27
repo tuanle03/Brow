@@ -24,7 +24,7 @@ struct DeviceBattery: Equatable, Identifiable {
     var name: String
     var kind: Kind
     var level: Int
-    /// Accessories do not say, so for them this is always false.
+    /// On the cable, for a phone also when it is full.
     var isCharging = false
     var readAt: Date
 

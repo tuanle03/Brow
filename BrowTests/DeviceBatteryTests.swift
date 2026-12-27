@@ -71,41 +71,39 @@ final class DeviceBatteryTests: XCTestCase {
         XCTAssertFalse(unplugged.next(level: 32, charging: nil, at: now).isCharging)
     }
 
-    // MARK: - system_profiler
+    // MARK: - Accessories
 
-    private func parse(_ devices: String) -> [DeviceBattery]? {
-        AccessoryBatteryReader.parse(Data(#"{"SPBluetoothDataType":[{\#(devices)}]}"#.utf8), at: now)
+    private func source(_ name: String, _ category: String, _ level: Int, part: String = "Single", charging: Bool = false) -> [String: Any] {
+        ["Type": "Accessory Source", "Name": name, "Accessory Category": category, "Part Identifier": part, "Is Present": true,
+         "Current Capacity": level, "Max Capacity": 100, "Is Charging": charging]
     }
 
-    func testConnectedAccessories() {
-        let found = parse("""
-        "device_connected":[
-          {"WH-1000XM4":{"device_address":"AA:01","device_minorType":"Headset","device_batteryLevelMain":"62%"}},
-          {"Magic Keyboard":{"device_address":"AA:02","device_minorType":"Keyboard","device_batteryLevelMain":"80%"}},
-          {"No level":{"device_address":"AA:03","device_minorType":"Mouse"}}
-        ],
-        "device_not_connected":[{"M720":{"device_address":"AA:04","device_minorType":"Mouse","device_batteryLevelMain":"50%"}}]
-        """)
-        XCTAssertEqual(found, [
-            DeviceBattery(id: "AA:01", name: "WH-1000XM4", kind: .headphones, level: 62, readAt: now),
-            DeviceBattery(id: "AA:02", name: "Magic Keyboard", kind: .keyboard, level: 80, readAt: now)
+    private func found(_ sources: [String: Any]...) -> [DeviceBattery] {
+        AccessoryBatteryReader.devices(from: sources, at: now).ordered
+    }
+
+    func testAccessories() {
+        XCTAssertEqual(found(source("ULT WEAR", "Headset", 60), source("Magic Keyboard", "Keyboard", 80, charging: true)), [
+            DeviceBattery(id: "ULT WEAR", name: "ULT WEAR", kind: .headphones, level: 60, readAt: now),
+            DeviceBattery(id: "Magic Keyboard", name: "Magic Keyboard", kind: .keyboard, level: 80, isCharging: true, readAt: now)
         ])
     }
 
     func testAirPodsShowTheLowerBudAndNotTheCase() {
-        let found = parse("""
-        "device_connected":[{"Tuan's AirPods Pro":{"device_address":"AA:01","device_minorType":"Headphones",
-        "device_batteryLevelLeft":"70 %","device_batteryLevelRight":"55 %","device_batteryLevelCase":"5 %"}}]
-        """)
-        XCTAssertEqual(found?.first?.level, 55)
-        XCTAssertEqual(found?.first?.kind, .airpods)
-        // Both buds in the case: only its level is left, and that is not shown.
-        XCTAssertEqual(parse(#""device_connected":[{"AirPods":{"device_batteryLevelCase":"5%"}}]"#), [])
+        let pods = found(
+            source("AirPods Pro", "Headphone", 70, part: "Left"), source("AirPods Pro", "Headphone", 55, part: "Right"),
+            source("AirPods Pro", "Audio Battery Case", 5, part: "Case")
+        )
+        XCTAssertEqual(pods.map(\.level), [55])
+        XCTAssertEqual(pods.first?.kind, .airpods)
+        XCTAssertEqual(found(source("AirPods Pro", "Headphone", 5, part: "Case")), [])
     }
 
-    func testNothingConnectedIsNotAFailure() {
-        XCTAssertEqual(parse(#""controller_properties":{}"#), [])
-        XCTAssertNil(AccessoryBatteryReader.parse(Data("no json".utf8), at: now))
-        XCTAssertNil(AccessoryBatteryReader.parse(Data(), at: now))
+    func testOtherPowerSourcesAreLeftOut() {
+        XCTAssertEqual(found(
+            ["Type": "InternalBattery", "Name": "InternalBattery-0", "Current Capacity": 90, "Max Capacity": 100],
+            ["Type": "Accessory Source", "Name": "No level"],
+            source("Watch", "Watch", 40)
+        ), [])
     }
 }

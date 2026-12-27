@@ -2,71 +2,74 @@
 //  AccessoryBatteryReader.swift
 //  Brow
 //
-//  Levels of the connected Bluetooth accessories, as macOS itself knows them.
-//  `system_profiler` needs no permission and takes about 0.1 s.
+//  Levels of the connected accessories, from the same list `pmset -g accps` prints.
+//  It needs no permission. `system_profiler` does not know the level of every headset
+//  that is in this list.
 //
 
 import Foundation
+import IOKit.ps
+import notify
 
-protocol AccessoryBatteryReading: Sendable {
+protocol AccessoryBatteryReading: AnyObject, Sendable {
+    /// Calls `onChange` when an accessory comes, goes or reports another level.
+    func start(onChange: @escaping @Sendable () -> Void)
     /// Nil when the levels could not be read.
     func read() async -> [DeviceBattery]?
 }
 
-struct AccessoryBatteryReader: AccessoryBatteryReading {
-    func read() async -> [DeviceBattery]? {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: Self.run().flatMap { Self.parse($0, at: Date()) })
-            }
+final class AccessoryBatteryReader: AccessoryBatteryReading, @unchecked Sendable {
+    /// Private. The public call leaves accessories out.
+    private typealias CopySources = @convention(c) (Int32) -> Unmanaged<CFTypeRef>?
+    private static let accessorySources: Int32 = 4
+    private static let copySources = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "IOPSCopyPowerSourcesByType")
+        .map { unsafeBitCast($0, to: CopySources.self) }
+
+    private var tokens: [Int32] = []
+
+    func start(onChange: @escaping @Sendable () -> Void) {
+        guard tokens.isEmpty else { return }
+        for event in ["attach", "source", "timeremaining"] {
+            var token: Int32 = 0
+            let status = notify_register_dispatch("com.apple.system.accpowersources.\(event)", &token, .main) { _ in onChange() }
+            if status == NOTIFY_STATUS_OK { tokens.append(token) }
         }
     }
 
-    private static func run() -> Data? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-        process.arguments = ["SPBluetoothDataType", "-json", "-timeout", "10"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let data = try? output.fileHandleForReading.readToEnd()
-        process.waitUntilExit()
-        return process.terminationStatus == 0 ? data : nil
+    func read() async -> [DeviceBattery]? {
+        guard let blob = Self.copySources?(Self.accessorySources)?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        return Self.devices(
+            from: sources.compactMap { IOPSGetPowerSourceDescription(blob, $0)?.takeUnretainedValue() as? [String: Any] },
+            at: Date()
+        )
     }
 
-    static func parse(_ data: Data, at now: Date) -> [DeviceBattery]? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let sections = root["SPBluetoothDataType"] as? [[String: Any]] else { return nil }
-        return sections
-            .flatMap { $0["device_connected"] as? [[String: [String: Any]]] ?? [] }
-            .flatMap { $0 }
-            .compactMap { name, details in
-                func level(_ part: String) -> Int? {
-                    guard let text = details["device_batteryLevel\(part)"] as? String,
-                          let level = Int(text.filter(\.isNumber)), (0...100).contains(level) else { return nil }
-                    return level
-                }
-                guard let level = level("Main") ?? [level("Left"), level("Right")].compactMap({ $0 }).min() else { return nil }
-                return DeviceBattery(
-                    id: details["device_address"] as? String ?? name,
-                    name: name,
-                    kind: kind(name: name, type: details["device_minorType"] as? String ?? ""),
-                    level: level,
-                    readAt: now
-                )
-            }
+    /// Earbuds are listed once per part. The lower bud counts, the case does not.
+    static func devices(from sources: [[String: Any]], at now: Date) -> [DeviceBattery] {
+        let parts = sources.compactMap { source -> DeviceBattery? in
+            let category = source["Accessory Category"] as? String ?? ""
+            guard source["Type"] as? String == "Accessory Source", source["Is Present"] as? Bool != false,
+                  source["Part Identifier"] as? String != "Case", !["Audio Battery Case", "Battery Case", "Watch"].contains(category),
+                  let name = source["Name"] as? String, let level = source["Current Capacity"] as? Int,
+                  let most = source["Max Capacity"] as? Int, most > 0, (0...most).contains(level) else { return nil }
+            return DeviceBattery(
+                id: name, name: name, kind: kind(name: name, category: category),
+                level: level * 100 / most, isCharging: source["Is Charging"] as? Bool ?? false, readAt: now
+            )
+        }
+        return Dictionary(grouping: parts, by: \.name).values.compactMap { $0.min { $0.level < $1.level } }
     }
 
-    private static func kind(name: String, type: String) -> DeviceBattery.Kind {
+    private static func kind(name: String, category: String) -> DeviceBattery.Kind {
         if name.localizedCaseInsensitiveContains("airpods") { return .airpods }
-        switch type.lowercased() {
-        case "headphones", "headset": return .headphones
-        case "mouse": return .mouse
-        case "keyboard": return .keyboard
-        case "trackpad": return .trackpad
-        case "gamepad", "joystick": return .gamepad
-        case "speaker", "loudspeaker": return .speaker
+        switch category {
+        case "Headphone", "Headset", "HearingAid": return .headphones
+        case "Mouse": return .mouse
+        case "Keyboard": return .keyboard
+        case "Trackpad": return .trackpad
+        case "Game Controller", "Gamepad", "Controller": return .gamepad
+        case "Speaker": return .speaker
         default: return .other
         }
     }

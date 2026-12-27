@@ -34,9 +34,7 @@ to the right of whatever is there (music, Claude, or nothing):
 
 - Orange from 20 %, red from 10 %.
 - Several low devices: the lowest one. The panel shows all.
-- It leaves when the device charges or is above 20 % again. Accessories do not
-  report charging, so for them only the level counts. An accessory that
-  disconnects leaves within a minute. A phone on the cable counts as charging, also
+- It leaves when the device charges, disconnects or is above 20 % again. A phone on the cable counts as charging, also
   when it is full or held at a charge limit.
 - An iPhone reading older than 2 hours no longer counts as low, so a phone left
   elsewhere does not stay on the island all day.
@@ -57,13 +55,12 @@ a phone that is not charging may then be missed.
 |---|---|---|
 | iPhone, Wi-Fi or USB | `MobileDevice.framework` (private), domain `com.apple.mobile.battery` | Level and charging. Charging: 12 of 12 reads in 9 minutes, about 1 s each. Unplugged and locked: 1 of 2, after 4.5 s. USB was not tried |
 | iPhone, Bluetooth | CoreBluetooth, battery service `180F` | Same level as over Wi-Fi, no charging state. Unplugged and locked: 2 of 2, 1.4 s each |
-| Accessories | `system_profiler SPBluetoothDataType -json` | 0.1 s per run. No accessory was connected, so no level was seen yet |
+| Accessories | `IOPSCopyPowerSourcesByType` (private, IOKit), the list `pmset -g accps` prints | Sony ULT WEAR: 60 %, not charging. No permission needed. `system_profiler`, the first choice, had no level for this headset |
 
 - **When:** accessories every minute, phones every 5 minutes. Both after wake, and
   when the panel opens if the last reading is more than a minute old. A phone also
   when it shows up on Wi-Fi or USB. The panel shows the last level at once and
-  updates it. There is no permission-free signal for an accessory that connects or
-  disconnects, hence the minute.
+  updates it. macOS also signals when an accessory comes, goes or reports a new level.
 - **iPhone:** Wi-Fi or USB if the phone is there, which is known without waiting,
   else Bluetooth. Bluetooth is the dependable one for a phone that is not charging,
   which is the case the warning is for. One attempt lasts at most 10 s.
@@ -103,8 +100,8 @@ a phone that is not charging may then be missed.
 
 - `DeviceBattery` (value type) and pure rules: order, low, stale, charging guess,
   text. Unit tests cover these.
-- One reader each for `MobileDevice`, Bluetooth and `system_profiler`, behind one
-  protocol. The parser for `system_profiler` is tested with saved output.
+- One reader each for `MobileDevice`, Bluetooth and accessories, each behind a
+  protocol. What is made of the accessory list is tested without devices.
 - `DeviceBatteryCenter`: schedule, last levels, what is low. Tested with fake
   readers and a fake clock.
 - `DeviceBatteryRow` in the panel. The fixed height of Home and Shelf and the

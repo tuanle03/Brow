@@ -84,6 +84,9 @@ final class DeviceBatteryCenter: ObservableObject {
             .delay(for: .seconds(5), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in Task { @MainActor in self?.refresh() } }
             .store(in: &subscriptions)
+        accessoryReader.start { [weak self] in
+            Task { @MainActor in await self?.refreshAccessories() }
+        }
         tickTask = Task { [weak self] in
             var count = 0
             while !Task.isCancelled {

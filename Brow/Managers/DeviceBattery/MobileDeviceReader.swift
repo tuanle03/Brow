@@ -35,10 +35,12 @@ final class MobileDeviceReader: PhoneWiredReading, @unchecked Sendable {
             Notify, UInt32, UInt32, UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutableRawPointer?>
         ) -> Int32
         typealias Call = @convention(c) (Device) -> Int32
+        typealias CopyIdentifier = @convention(c) (Device) -> Unmanaged<CFString>?
         typealias CopyValue = @convention(c) (Device, CFString?, CFString) -> Unmanaged<CFTypeRef>?
 
         let subscribe: Subscribe
-        let connect, disconnect, isPaired, validatePairing, startSession, stopSession: Call
+        let interface, connect, disconnect, isPaired, validatePairing, startSession, stopSession: Call
+        let copyIdentifier: CopyIdentifier
         let copyValue: CopyValue
 
         init?() {
@@ -48,6 +50,8 @@ final class MobileDeviceReader: PhoneWiredReading, @unchecked Sendable {
                 dlsym(library, name).map { unsafeBitCast($0, to: type) }
             }
             guard let subscribe = load("AMDeviceNotificationSubscribe", as: Subscribe.self),
+                  let interface = load("AMDeviceGetInterfaceType", as: Call.self),
+                  let copyIdentifier = load("AMDeviceCopyDeviceIdentifier", as: CopyIdentifier.self),
                   let connect = load("AMDeviceConnect", as: Call.self),
                   let disconnect = load("AMDeviceDisconnect", as: Call.self),
                   let isPaired = load("AMDeviceIsPaired", as: Call.self),
@@ -56,6 +60,8 @@ final class MobileDeviceReader: PhoneWiredReading, @unchecked Sendable {
                   let stopSession = load("AMDeviceStopSession", as: Call.self),
                   let copyValue = load("AMDeviceCopyValue", as: CopyValue.self) else { return nil }
             self.subscribe = subscribe
+            self.interface = interface
+            self.copyIdentifier = copyIdentifier
             self.connect = connect
             self.disconnect = disconnect
             self.isPaired = isPaired
@@ -106,7 +112,7 @@ final class MobileDeviceReader: PhoneWiredReading, @unchecked Sendable {
         guard let runLoop else { return [] }
         return await withCheckedContinuation { continuation in
             CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue) { [self] in
-                continuation.resume(returning: devices.compactMap(read))
+                continuation.resume(returning: readAll())
             }
             CFRunLoopWakeUp(runLoop)
         }
@@ -129,7 +135,20 @@ final class MobileDeviceReader: PhoneWiredReading, @unchecked Sendable {
         }
     }
 
-    private func read(_ device: Device) -> WiredPhone? {
+    /// A phone on the cable is there a second time over Wi-Fi. The cable comes first.
+    private func readAll() -> [WiredPhone] {
+        guard let functions else { return [] }
+        var phones: [WiredPhone] = []
+        // 1 is USB, 2 is Wi-Fi.
+        for device in devices.sorted(by: { functions.interface($0) < functions.interface($1) }) {
+            guard let id = functions.copyIdentifier(device)?.takeRetainedValue() as String?,
+                  !phones.contains(where: { $0.id == id }), let phone = read(device, id: id) else { continue }
+            phones.append(phone)
+        }
+        return phones
+    }
+
+    private func read(_ device: Device, id: String) -> WiredPhone? {
         guard let functions, functions.connect(device) == 0 else { return nil }
         defer { _ = functions.disconnect(device) }
         guard functions.isPaired(device) == 1, functions.validatePairing(device) == 0,
@@ -140,7 +159,7 @@ final class MobileDeviceReader: PhoneWiredReading, @unchecked Sendable {
         }
         let battery = "com.apple.mobile.battery"
         guard let model: String = value("ProductType"), model.hasPrefix("iPhone"),
-              let id: String = value("UniqueDeviceID"), let name: String = value("DeviceName"),
+              let name: String = value("DeviceName"),
               let level: Int = value("BatteryCurrentCapacity", in: battery) else { return nil }
         let isCharging: Bool = value("BatteryIsCharging", in: battery) ?? false
         // Full, or held at a charge limit: on the cable, though not charging.

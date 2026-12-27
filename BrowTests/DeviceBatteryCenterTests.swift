@@ -6,6 +6,7 @@ private final class FakeAccessories: AccessoryBatteryReading, @unchecked Sendabl
     var result: [DeviceBattery]? = []
     /// Runs in the middle of a read.
     var during: (@MainActor () async -> Void)?
+    func start(onChange: @escaping @Sendable () -> Void) {}
     func read() async -> [DeviceBattery]? {
         let result = result
         await during?()

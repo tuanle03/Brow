@@ -4,7 +4,7 @@
 
 **Goal:** The battery of the iPhone and of Bluetooth accessories in the opened notch, and a low device always in the closed one.
 
-**Architecture:** Three readers (MobileDevice, CoreBluetooth, `system_profiler`) feed `DeviceBatteryCenter`, which keeps the last levels and decides what is low. `ContentView` draws a row under the open panel's content and hands the low device to the closed pills.
+**Architecture:** Three readers (MobileDevice, CoreBluetooth, IOKit's accessory list) feed `DeviceBatteryCenter`, which keeps the last levels and decides what is low. `ContentView` draws a row under the open panel's content and hands the low device to the closed pills.
 
 **Tech Stack:** Swift 5, SwiftUI, CoreBluetooth, Defaults, XCTest. No new dependency.
 
@@ -22,7 +22,7 @@
 - A phone unplugged at 18 % must become low although its last Wi-Fi state was charging: `testUnpluggedPhoneOnBluetoothIsNotCharging`.
 - A phone left at home must leave the closed notch: `testOldPhoneReadingIsNotLow`.
 - A phone that vanishes in the middle of a read must not block later reads: `testReadThatHangsIsGivenUp`.
-- An accessory that disconnects must leave, but a failed `system_profiler` run must not empty the list: `testFailedReadKeepsAccessories`, `testDisconnectedAccessoryLeaves`.
+- An accessory that disconnects must leave, but a failed read must not empty the list: `testFailedReadKeepsAccessories`, `testDisconnectedAccessoryLeaves`.
 - Turning a setting off must clear the devices at once, also when a read is still running: `testReadThatEndsAfterSwitchingOffIsDropped`.
 
 ---
@@ -40,11 +40,11 @@
 
 **Files:** Create `AccessoryBatteryReader.swift`, `MobileDeviceReader.swift`, `PhoneBluetoothReader.swift` in `Brow/Managers/DeviceBattery/`; test `BrowTests/DeviceBatteryTests.swift`
 
-**Produces:** `AccessoryBatteryReader.parse(_ data: Data, at: Date) -> [DeviceBattery]?`; protocols `AccessoryBatteryReading`, `PhoneWiredReading`, `PhoneBluetoothReading`
+**Produces:** `AccessoryBatteryReader.devices(from: [[String: Any]], at: Date) -> [DeviceBattery]`; protocols `AccessoryBatteryReading`, `PhoneWiredReading`, `PhoneBluetoothReading`
 
-- [x] Parser: `device_connected` only; left and right give the lower one; the case is ignored; no level, no entry; broken JSON gives nil.
+- [x] Left and right give the lower one; the case is ignored; no level, no entry.
 - [x] Read the real iPhone with the real Bluetooth reader.
-- [ ] The same over Wi-Fi or USB with `MobileDeviceReader`.
+- [x] The same over USB and Wi-Fi with `MobileDeviceReader`, as one phone.
 
 ### Task 3: Center and settings
 
@@ -68,5 +68,6 @@
 - [x] All tests pass with empty settings.
 - [x] CoreBluetooth and MobileDevice work with the hardened runtime and Brow's entitlements.
 - [ ] The installed app gets the Bluetooth permission (needs the user).
-- [ ] Real accessories: one headset, one mouse or keyboard (needs the user).
+- [x] A real headset (Sony ULT WEAR).
+- [ ] A real Bluetooth mouse or keyboard, and AirPods (needs the user).
 - [x] CPU at rest.
