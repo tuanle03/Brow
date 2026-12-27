@@ -21,6 +21,7 @@ struct ContentView: View {
     @ObservedObject var coordinator = BrowViewCoordinator.shared
     @ObservedObject var musicManager = MusicManager.shared
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
+    @ObservedObject private var deviceBatteries = DeviceBatteryCenter.shared
     @ObservedObject var brightnessManager = BrightnessManager.shared
     @ObservedObject var volumeManager = VolumeManager.shared
     @ObservedObject private var claudeStore = ClaudeCodeStore.shared
@@ -65,6 +66,8 @@ struct ContentView: View {
     private let animationSpring = Animation.interactiveSpring(response: 0.38, dampingFraction: 0.8, blendDuration: 0)
 
     private let extendedHoverPadding: CGFloat = 30
+    /// Between the header, the tab and the device row.
+    private let layoutSpacing: CGFloat = 8
     private let zeroHeightHoverPadding: CGFloat = 10
 
     private var topCornerRadius: CGFloat {
@@ -113,17 +116,22 @@ struct ContentView: View {
     /// `maxOpenNotchHeight` minus the header and the panel's bottom padding /
     /// margin, so header + content + padding stays within the window.
     private var openSurfaceMaxHeight: CGFloat {
-        max(120, maxOpenNotchHeight - openHeaderHeight - 24 - openHeaderInset)
+        max(120, maxOpenNotchHeight - openHeaderHeight - 24 - openHeaderInset - deviceRowSpace)
+    }
+
+    /// What the row with the device batteries adds to the opened panel.
+    private var deviceRowSpace: CGFloat {
+        deviceBatteries.devices.isEmpty ? 0 : DeviceBatteryRow.height + layoutSpacing
     }
 
     /// Height for the opened `mainLayout`:
     /// - AI tab → `nil`, so the panel auto-sizes to header + the measured,
     ///   capped surface content (the single `NotchShape` fill/clip hugs it).
-    /// - home / shelf → the fixed `openNotchSize.height` (unchanged).
+    /// - home / shelf → the fixed `openNotchSize.height`, plus the device row.
     /// - closed → `nil` (intrinsic closed-pill size).
     private var openPanelHeight: CGFloat? {
         guard vm.notchState == .open else { return nil }
-        return coordinator.currentView == .ai ? nil : openNotchSize.height + openHeaderInset
+        return coordinator.currentView == .ai ? nil : openNotchSize.height + openHeaderInset + deviceRowSpace
     }
 
     // MARK: - Capsule (display without a notch)
@@ -164,7 +172,7 @@ struct ContentView: View {
             return .battery
         }
         let content = v8ClosedPillContent
-        if content == .empty, Defaults[.selectedIdleVisualizer] != nil,
+        if content == .empty, deviceBatteries.low == nil, Defaults[.selectedIdleVisualizer] != nil,
            !musicManager.isPlaying, musicManager.isPlayerIdle {
             return .idleAnimation
         }
@@ -223,7 +231,8 @@ struct ContentView: View {
                 session: v8AttentionSession(for: content),
                 attentionCount: AIAppModel.shared.waitingCount,
                 running: AIAppModel.shared.onlyRunning,
-                mascotState: mascotFlashState ?? .idle
+                mascotState: mascotFlashState ?? .idle,
+                low: deviceBatteries.low
             )
         }
     }
@@ -341,6 +350,7 @@ struct ContentView: View {
                         }
                     }
                     .animation(.smooth(duration: 0.3), value: capsuleItem)
+                    .animation(.smooth(duration: 0.3), value: deviceBatteries.low?.id)
                     .contentShape(Rectangle())
                     .onGeometryChange(for: CGSize.self, of: \.size) { vm.islandSize = $0 }
                     .onHover { hovering in
@@ -443,7 +453,7 @@ struct ContentView: View {
             if !wantsPanel { closeAfterAttention() }
         }
         .onChange(of: vm.notchState) { _, state in
-            if state == .closed { panelClosed() }
+            if state == .closed { panelClosed() } else { deviceBatteries.panelOpened() }
             surfaceShownAt = Date()
         }
         .onChange(of: currentIslandSurface) { surfaceShownAt = Date() }
@@ -483,7 +493,7 @@ struct ContentView: View {
 
     @ViewBuilder
     func NotchLayout() -> some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: layoutSpacing) {
             VStack(alignment: .leading) {
                 if coordinator.helloAnimationRunning {
                     Spacer()
@@ -529,7 +539,7 @@ struct ContentView: View {
                       } else if (coordinator.sneakPeek.show && sneakPeekTargetsThisScreen) && Defaults[.inlineHUD] && (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && vm.notchState == .closed {
                           InlineHUD(type: $coordinator.sneakPeek.type, value: $coordinator.sneakPeek.value, icon: $coordinator.sneakPeek.icon, hoverAnimation: $isHovering, gestureProgress: $gestureProgress)
                               .transition(.opacity)
-                      } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music) && vm.notchState == .closed && !vm.hideOnClosed && v8ClosedPillContent != .empty {
+                      } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music) && vm.notchState == .closed && !vm.hideOnClosed && (v8ClosedPillContent != .empty || deviceBatteries.low != nil) {
                           // The `|| type == .music` clause: still show while
                           // the dedicated music sneak-peek is expanding.
                           V8ClosedPill(
@@ -539,6 +549,7 @@ struct ContentView: View {
                               attentionCount: AIAppModel.shared.waitingCount,
                               progress: AIAppModel.shared.onlyRunning?.progress,
                               mascotState: mascotFlashState ?? .idle,
+                              low: deviceBatteries.low,
                               height: vm.closedNotchSize.height,
                               // On a notched screen this IS the cutout width.
                               notchWidth: vm.closedNotchSize.width
@@ -625,6 +636,12 @@ struct ContentView: View {
                 .zIndex(1)
                 .allowsHitTesting(vm.notchState == .open)
                 .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
+                if !deviceBatteries.devices.isEmpty {
+                    DeviceBatteryRow(devices: deviceBatteries.devices, now: deviceBatteries.now)
+                        .transition(.opacity)
+                        // Above the glow around the album cover.
+                        .zIndex(2)
+                }
             }
         }
         .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], delegate: GeneralDropTargetDelegate(isTargeted: $vm.generalDropTargeting))

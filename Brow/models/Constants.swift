@@ -196,6 +196,11 @@ extension Defaults.Keys {
     static let showBatteryIndicator = Key<Bool>("showBatteryIndicator", default: true)
     static let showBatteryPercentage = Key<Bool>("showBatteryPercentage", default: true)
     static let showPowerStatusIcons = Key<Bool>("showPowerStatusIcons", default: true)
+    static let showPhoneBattery = Key<Bool>("showPhoneBattery", default: true)
+    static let showAccessoryBatteries = Key<Bool>("showAccessoryBatteries", default: true)
+    static let keepLowDevicesInNotch = Key<Bool>("keepLowDevicesInNotch", default: true)
+    /// iPhones that trust this Mac, to recognise them over Bluetooth.
+    static let knownPhones = Key<[KnownPhone]>("knownPhones", default: [])
     
     // MARK: Downloads
     static let enableDownloadListener = Key<Bool>("enableDownloadListener", default: true)
