@@ -26,7 +26,7 @@ final class DockSceneController: NSObject, ObservableObject {
     private(set) var view: DockSceneView?
 
     /// How far above the Dock the pointer still counts as being on it.
-    private static let pointerMargin = 70.0
+    private static let pointerMargin = 5.0
     /// How near to the edge of the screen the pointer brings up a hidden Dock.
     private static let edge = 6.0
 
@@ -179,9 +179,12 @@ final class DockSceneController: NSObject, ObservableObject {
     }
 
     private func isOnDock(_ place: CGPoint) -> Bool {
-        guard mode != .hidden, let bar = dock?.bar else { return false }
+        guard mode != .hidden, let dock else { return false }
+        let bar = dock.bar
+        // A magnified icon is part of the Dock, the window above it is not.
+        let top = dock.items.reduce(bar.maxY) { max($0, DockGround.iconTop($1, in: bar)) }
         return bar.minX < place.x && place.x < bar.maxX
-            && bar.minY - 10 < place.y && place.y < bar.maxY + Self.pointerMargin
+            && bar.minY - 10 < place.y && place.y < top + Self.pointerMargin
     }
 
     // MARK: One step

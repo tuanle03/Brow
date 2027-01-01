@@ -222,6 +222,31 @@ final class DinoPairTests: XCTestCase {
         XCTAssertNotEqual(pair.right.position, before[1])
     }
 
+    /// The picture stands still and starts to move again on a Dock that is always visible.
+    func testWakingAgainDoesNotChangeTheirPose() {
+        let pair = DinoPair(), busy = world(pointer: 60)
+        pair.wake(at: 0, reach: 290, firstScene: 1000, world: busy)
+        var compared = 0, last: [DinoPose] = [], time = 0.0
+        for show in 0..<100 {
+            run(pair, from: time, for: 5 + Double(show % 7), world: { _ in busy }) { now, poses in (time, last) = (now, poses) }
+            guard pair.left.isIdle, pair.right.isIdle else { continue }
+            compared += 1
+            let directions = [pair.left.direction, pair.right.direction]
+            pair.wake(at: time, reach: 290, firstScene: 1000, world: busy)
+            XCTAssertEqual([pair.left.direction, pair.right.direction], directions)
+            let poses = pair.update(at: time, elapsed: 0, reach: 290, world: busy)
+            for (before, after) in zip(last, poses) {
+                XCTAssertEqual(before.near.x, after.near.x, accuracy: 0.001)
+                XCTAssertEqual(before.neck.x, after.neck.x, accuracy: 0.001)
+                XCTAssertEqual(before.neck.y, after.neck.y, accuracy: 0.001)
+                XCTAssertEqual(before.head, after.head, accuracy: 0.001)
+                XCTAssertEqual(before.gaze.x, after.gaze.x, accuracy: 0.001)
+                XCTAssertEqual(before.sink, after.sink, accuracy: 0.05)
+            }
+        }
+        XCTAssertGreaterThan(compared, 20)
+    }
+
     func testTheyStepAsideFromALabel() {
         let pair = DinoPair()
         pair.wake(at: 0, reach: 290, firstScene: 1000, world: world())

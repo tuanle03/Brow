@@ -75,7 +75,7 @@ when the Dock changes.
 ## Names and rights
 
 Brow is public. All drawing code is new; nothing comes from Dock Studio, which has no
-license. No names, logos or pictures of AO Racing, Porsche, Rexy or Roxy. The car
+license. No names, logos or pictures of real teams, cars or mascots. The car
 loses the number 77 it has in the trial.
 
 ## Parts

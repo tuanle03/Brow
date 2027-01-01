@@ -121,17 +121,52 @@ final class DockSceneViewTests: XCTestCase {
         }
     }
 
-    func testItPlaysUntilTheCarIsGoneAndBothStand() {
+    /// Names of apps show up on every Dock, also when it does not magnify its icons.
+    func testAnAppNameCoversTheSceneOnEveryDock() throws {
+        for dock in [DockFixture.dock(), DockFixture.dock(pointer: 6.5)] {
+            let stage = DockStage(dock: dock)
+            let label = try XCTUnwrap(stage.world(car: nil, pointer: 500).label)
+            XCTAssertEqual(stage.screen(label.lowerBound), 412, accuracy: 0.001)
+            XCTAssertEqual(stage.screen(label.upperBound), 588, accuracy: 0.001)
+            XCTAssertNil(stage.world(car: nil, pointer: nil).label)
+        }
+    }
+
+    func testStoppingAndStartingMovesNobody() {
+        let dock = DockFixture.dock(), view = makeView(for: dock)
+        func standing() -> [Double] {
+            [view.pair.left, view.pair.right].flatMap { [$0.position, $0.direction] }
+        }
+        var time = 100.0
+        for show in 0..<6 {
+            var since = 0.0, before = standing()
+            func step(pointer: CGFloat?) {
+                view.update(dock, pointer: pointer, time: time, sinceShown: since)
+                since += 1.0 / 60
+                time += 1.0 / 60
+            }
+            step(pointer: 620)
+            if show > 0 { XCTAssertEqual(standing(), before, "start of show \(show)") }
+            while since < 3 + Double(show) { step(pointer: 620) }
+
+            let left = since
+            while view.isPlaying, since < left + 16 { step(pointer: nil) }
+            XCTAssertFalse(view.isPlaying, "show \(show) does not end")
+            before = standing()
+            view.drawStill(dock)
+            XCTAssertEqual(standing(), before, "end of show \(show)")
+            XCTAssertFalse(view.isPlaying)
+        }
+    }
+
+    func testItPlaysWhileTheCarIsOnTheRoad() {
         let dock = DockFixture.dock(), view = makeView(for: dock)
         XCTAssertFalse(view.isPlaying)
-        func run(_ seconds: ClosedRange<Double>) {
-            for step in Int(seconds.lowerBound * 60)...Int(seconds.upperBound * 60) {
-                view.update(dock, pointer: nil, time: 100 + Double(step) / 60, sinceShown: Double(step) / 60)
-            }
+        for step in 0...60 {
+            view.update(dock, pointer: nil, time: 100 + Double(step) / 60, sinceShown: Double(step) / 60)
         }
-        run(0...1)
-        XCTAssertTrue(view.isPlaying, "the car is on the road")
-        view.drawStill(dock)
+        XCTAssertTrue(view.isPlaying)
+        view.drawStill(dock) // Low Power Mode was switched on
         XCTAssertFalse(view.isPlaying)
     }
 }

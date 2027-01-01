@@ -16,7 +16,7 @@
 
 - macOS 14+. The Dock is only read, never changed.
 - Off by default. No window, timer, display link or event monitor exists while it is off.
-- No names, logos or pictures of AO Racing, Porsche, Rexy or Roxy, and no number on the car. No code from Dock Studio.
+- No names, logos or pictures of real teams, cars or mascots, and no number on the car. No code from Dock Studio.
 - Moving: at most 15 % of one core. Hidden or still: no more than Brow uses today.
 - The trial's `Shape`, `Spring`, `Brush`, `Walk` and `noise` get the names below: in Brow, `Shape` and `Spring` would hide SwiftUI's.
 - Project files are registered with a script in `tools/xcodeproj`, never by editing `project.pbxproj`.

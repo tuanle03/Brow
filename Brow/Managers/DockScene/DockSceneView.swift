@@ -21,8 +21,8 @@ final class DockSceneView: NSView {
     /// How often the road, the gums and the teeth were drawn.
     private(set) var frameBuilds = 0
 
-    private let pair = DinoPair()
-    private var stage: Stage?
+    let pair = DinoPair()
+    private var stage: DockStage?
     private var images: [String: CGImage] = [:]
     private var imageScale = 0.0
     private var time = 0.0
@@ -145,7 +145,7 @@ final class DockSceneView: NSView {
         }
     }
 
-    /// Draws both standing, without a car. Nothing moves until the next call.
+    /// Draws both standing as they are, without a car. Nothing moves until the next call.
     func drawStill(_ dock: DockState) {
         withoutAnimations {
             let stage = prepareStage(for: dock), world = stage.world(car: nil, pointer: nil)
@@ -197,7 +197,7 @@ final class DockSceneView: NSView {
 
     // MARK: Dinosaurs
 
-    private func draw(_ index: Int, _ pose: DinoPose, on stage: Stage) {
+    private func draw(_ index: Int, _ pose: DinoPose, on stage: DockStage) {
         let dino = index == 0 ? pair.left : pair.right
         let isTurned = cos(pose.yaw) < 0
         drawn[index] = Drawn(position: dino.position, isMirrored: (dino.direction < 0) != isTurned)
@@ -206,7 +206,7 @@ final class DockSceneView: NSView {
         }
     }
 
-    private func placeDinos(on stage: Stage) {
+    private func placeDinos(on stage: DockStage) {
         for (layer, dino) in zip(dinos, drawn) {
             let x = stage.screen(dino.position), picture = layer.contents.map { $0 as! CGImage }
             place(
@@ -215,7 +215,7 @@ final class DockSceneView: NSView {
         }
     }
 
-    private func placeEffects(on stage: Stage) {
+    private func placeEffects(on stage: DockStage) {
         for (index, layer) in effects.enumerated() {
             layer.isHidden = index >= pair.effects.count
             guard !layer.isHidden else { continue }
@@ -237,7 +237,7 @@ final class DockSceneView: NSView {
     // MARK: Car
 
     /// It passes every 16 seconds and takes 2.7 for it.
-    private func carPlace(_ sinceFirst: Double, on stage: Stage) -> Double? {
+    private func carPlace(_ sinceFirst: Double, on stage: DockStage) -> Double? {
         guard sinceFirst > 0 else { return nil }
         let lap = sinceFirst.truncatingRemainder(dividingBy: 16) / 2.7, outside = 50 * stage.scale
         return lap < 1 ? stage.left - outside + lap * (stage.width + 2 * outside) : nil
@@ -247,7 +247,7 @@ final class DockSceneView: NSView {
         for layer in dust + streaks + [lamp, car] { layer.isHidden = !isShown }
     }
 
-    private func drive(at x: Double, on stage: Stage) {
+    private func drive(at x: Double, on stage: DockStage) {
         let scale = stage.scale, tilt = atan(stage.ground.slope(at: x))
         let y = stage.surface(at: x) - 0.5 + 0.3 * scale * sin(time * 47)
         let fade = Float(min(1, max(0, min(x - stage.left, stage.right - x) / (26 * scale))))
@@ -287,9 +287,9 @@ final class DockSceneView: NSView {
 
     // MARK: What only changes with the Dock
 
-    private func prepareStage(for dock: DockState) -> Stage {
+    private func prepareStage(for dock: DockState) -> DockStage {
         if let stage, stage.dock == dock { return stage }
-        let stage = Stage(dock: dock)
+        let stage = DockStage(dock: dock)
         self.stage = stage
         frameBuilds += 1
         if abs(stage.scale - imageScale) > 0.01 {
@@ -301,7 +301,7 @@ final class DockSceneView: NSView {
         return stage
     }
 
-    private func placeScenery(on stage: Stage) {
+    private func placeScenery(on stage: DockStage) {
         let scale = stage.scale, base = stage.top - 1, middle = stage.middle
 
         // Mountains and hill grow a little when the ground under them rises.
@@ -335,7 +335,7 @@ final class DockSceneView: NSView {
         }
     }
 
-    private func placeRoad(on stage: Stage) {
+    private func placeRoad(on stage: DockStage) {
         let scale = stage.scale, edge = stage.topEdge(), outline = stage.outline(below: edge)
 
         // Drawn longer than needed, so that a Dock that grows under the pointer does not need a new one.
@@ -378,7 +378,7 @@ final class DockSceneView: NSView {
 }
 
 /// Sizes and places that follow from the Dock.
-private struct Stage {
+struct DockStage {
     private static let corner = 19.0
 
     let dock: DockState
@@ -425,8 +425,8 @@ private struct Stage {
     func surface(at x: Double) -> Double { top + ground.height(at: x) }
 
     func world(car: Double?, pointer: Double?) -> DinoWorld {
-        // Once an icon is magnified, its name covers about this much above it.
-        let label = pointer.flatMap { ground.peak > 4 ? art($0 - 88)...art($0 + 88) : nil }
+        // The name of an icon covers about this much above it.
+        let label = pointer.map { art($0 - 88)...art($0 + 88) }
         return DinoWorld(
             height: { ground.height(at: screen($0)) / unit }, slope: { ground.slope(at: screen($0)) },
             car: car.map(art), pointer: pointer.map(art), label: label)

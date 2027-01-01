@@ -128,6 +128,30 @@ final class DockSceneControllerTests: XCTestCase {
         XCTAssertFalse(controller.isAwake)
     }
 
+    /// Typing at the bottom of a window above a Dock that is always visible.
+    func testAPointerRestingAboveTheDockMovesNothing() {
+        controller.start()
+        run(1)
+        for above in [10.0, 35, 65] {
+            pointer = CGPoint(x: screen.midX, y: screen.minY + 85 + above)
+            controller.pointerMoved()
+            XCTAssertFalse(controller.isAwake, "\(above) points above the Dock")
+            time += 0.5
+            controller.check(at: time)
+            XCTAssertEqual(controller.mode, .still, "\(above) points above the Dock")
+        }
+    }
+
+    func testAMagnifiedIconBelongsToTheDock() {
+        dock.state = state(raised: 0, pointer: 6.5)
+        controller.start()
+        run(1)
+        pointer = CGPoint(x: screen.midX, y: screen.minY + 120) // the icon reaches up to 132
+        controller.pointerMoved()
+        run(0.1)
+        XCTAssertEqual(controller.mode, .moving)
+    }
+
     func testItMovesWhileThePointerIsOnTheDockAndThenSettles() {
         controller.start()
         run(1)

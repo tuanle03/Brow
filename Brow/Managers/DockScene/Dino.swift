@@ -63,6 +63,7 @@ final class Dino {
 
     init(side: Double, seed: Int) {
         self.side = side
+        direction = -side
         self.seed = seed
     }
 
@@ -71,9 +72,10 @@ final class Dino {
         return false
     }
 
+    /// Stands at a place. One that stood already keeps its pose.
     func reset(at time: Double, position: Double, world: DinoWorld) {
+        if !isIdle { body = DinoBody() }
         self.position = position
-        direction = -side
         begin(.stand, at: time)
         nextIdea = time + 3.4 + roll() * 1.5
         queue = []
@@ -81,9 +83,8 @@ final class Dino {
         carPassed = -Double.infinity
         underLabelSince = nil
         nextBlink = time + 1 + roll() * 2
-        body = DinoBody()
-        body.ride.value = world.height(position)
-        body.lean.value = atan(world.slope(position))
+        body.ride = DinoSpring(value: world.height(position))
+        body.lean = DinoSpring(value: atan(world.slope(position)))
     }
 
     func perform(_ acts: [Act], at time: Double) {

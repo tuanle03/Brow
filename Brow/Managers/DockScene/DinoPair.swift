@@ -49,7 +49,7 @@ final class DinoPair {
     /// As far from the middle as they stroll.
     private var outer: Double { reach * 0.8 }
 
-    /// Called when the Dock comes up. They are still where they were.
+    /// Called when the Dock comes up, and when the picture stands still. They stay as they were.
     /// - Parameters:
     ///   - reach: from the middle of the ground to its end.
     ///   - firstScene: seconds until they may start to play.
