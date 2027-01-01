@@ -89,6 +89,10 @@ Music controls:
   The selection is keyed by display UUID and persists across
   disconnects so plugging the screen back in restores the previous
   choice.
+- **A scene behind the Dock** — two dinosaurs and a race car on a road
+  around your Dock. The road opens over magnified icons, and the Dock
+  itself is not changed. Turn it on in **Settings → Appearance → Dock**.
+  It needs Accessibility access and the Dock at the bottom of the screen.
 - **Custom Lottie animations** — drop in `.json` files (uploaded from
   disk *or* pasted as a URL) and use them as either the music
   visualizer or the AI mascot. Per-visualizer Speed + Scale sliders
