@@ -29,6 +29,8 @@ final class DockSceneController: NSObject, ObservableObject {
     private static let pointerMargin = 5.0
     /// How near to the edge of the screen the pointer brings up a hidden Dock.
     private static let edge = 6.0
+    /// A busy Dock misses a question once in a while. The scene waits this long for the next answer.
+    private static let patience = 0.3
 
     private let reader: DockReading
     private let isTrusted: () -> Bool
@@ -48,6 +50,7 @@ final class DockSceneController: NSObject, ObservableObject {
     private var dock: DockState?
     private var dockChanged = 0.0
     private var readsIconsUntil = 0.0
+    private var unansweredSince: Double?
     private var lastPointer = CGPoint.zero
     private var movingSince: Double?
     private var stillPicture: DockState?
@@ -120,6 +123,7 @@ final class DockSceneController: NSObject, ObservableObject {
         window = nil
         view = nil
         dock = nil
+        unansweredSince = nil
         report(nil)
     }
 
@@ -192,7 +196,7 @@ final class DockSceneController: NSObject, ObservableObject {
     /// Looks at the Dock and draws what is needed.
     func advance(to time: Double) {
         guard isOn else { return }
-        guard let dock = readDock(at: time) else {
+        guard let dock = currentDock(at: time) else {
             sleep()
             return hide()
         }
@@ -220,6 +224,16 @@ final class DockSceneController: NSObject, ObservableObject {
 
         let isSettled = mode == .still && time > dockChanged + 0.5 && time > awakeUntil
         isSettled ? sleep() : wake()
+    }
+
+    private func currentDock(at time: Double) -> DockState? {
+        if let state = readDock(at: time) {
+            unansweredSince = nil
+            return state
+        }
+        let since = unansweredSince ?? time
+        unansweredSince = since
+        return time - since < Self.patience ? dock : nil
     }
 
     /// Icons only change with the bar or with the pointer, and it takes several times as long to read them.

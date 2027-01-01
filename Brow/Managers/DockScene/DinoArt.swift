@@ -80,6 +80,7 @@ struct DinoArt {
     // MARK: Legs
 
     private static let foot = ScenePath.path("M-5.6 0 C-6.2 -5.2 -1 -6.6 3 -5.2 C6.8 -4.2 7.6 -1.6 7.2 0 Z")
+    private static let footFrame = CGRect(x: -8, y: -9, width: 20, height: 12)
     private static let claws = (0..<3).map { index -> CGPath in
         let x = -1.2 + Double(index) * 3.7
         return ScenePath.path("M\(x - 1.7) 0.2 C\(x - 1.7) -3.7 \(x + 1.4) -3.9 \(x + 2.1) 0.2 Z")
@@ -101,13 +102,17 @@ struct DinoArt {
         }
         brush.cel(ScenePath.tube(limb), skin, line: colors.line)
 
-        var placement = leg.placement
+        let placement = leg.placement
             .concatenating(CGAffineTransform(translationX: -foot.x, y: 0))
             .concatenating(CGAffineTransform(a: wide, b: 0, c: 0, d: 1, tx: foot.x * side + shift, ty: 0))
-        if let foot = Self.foot.copy(using: &placement) { brush.cel(foot, skin, line: colors.line) }
-        for claw in Self.claws.compactMap({ $0.copy(using: &placement) }) {
-            brush.stroke(claw, colors.line, 1)
-            brush.gradient(claw, [0xFFFDF2, 0xE2D2AC])
+        brush.transformed(by: placement) {
+            brush.stamp(skin, Self.footFrame) { brush in
+                brush.cel(Self.foot, skin, line: colors.line)
+                for claw in Self.claws {
+                    brush.stroke(claw, colors.line, 1)
+                    brush.gradient(claw, [0xFFFDF2, 0xE2D2AC])
+                }
+            }
         }
     }
 
@@ -220,6 +225,36 @@ struct DinoArt {
         }
     }
 
+    /// Everything that changes the look of a head, in steps too small to see.
+    private struct Face: Hashable {
+        let line: UInt32
+        let jaw: Int
+        let lid: Int
+        let gazeX: Int
+        let gazeY: Int
+        let isHappy: Bool
+
+        init(_ pose: DinoPose, line: UInt32) {
+            self.line = line
+            jaw = Int((pose.jaw * 40).rounded())
+            lid = Int((pose.lid * 12).rounded())
+            gazeX = Int((pose.gaze.x * 10).rounded())
+            gazeY = Int((pose.gaze.y * 10).rounded())
+            isHappy = pose.isHappy
+        }
+
+        var pose: DinoPose {
+            var pose = DinoPose.standing
+            pose.jaw = Double(jaw) / 40
+            pose.lid = Double(lid) / 12
+            pose.gaze = CGPoint(x: Double(gazeX) / 10, y: Double(gazeY) / 10)
+            pose.isHappy = isHappy
+            return pose
+        }
+    }
+
+    private static let headFrame = CGRect(x: -8, y: -58, width: 46, height: 46)
+
     /// The head is drawn as it stands at rest, then turned about the top of the neck.
     private func head() {
         let neck = body(1, -35, follow: 1), turn = cos(pose.headYaw) * sign
@@ -227,8 +262,12 @@ struct DinoArt {
         brush.moved(x: neck.x / wide * side + 14 * turn, y: neck.y, scaleX: flat) {
             brush.moved(x: -14, turn: pose.head) {
                 brush.moved(x: -1, y: 35) {
-                    mouth()
-                    face()
+                    let face = Face(pose, line: colors.line)
+                    brush.stamp(face, Self.headFrame) { brush in
+                        let art = DinoArt(brush, colors, face.pose)
+                        art.mouth()
+                        art.face()
+                    }
                 }
             }
         }

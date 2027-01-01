@@ -20,6 +20,8 @@ final class DockSceneView: NSView {
 
     /// How often the road, the gums and the teeth were drawn.
     private(set) var frameBuilds = 0
+    /// How many pictures of a dinosaur were drawn.
+    private(set) var dinoPictures = 0
 
     let pair = DinoPair()
     private var stage: DockStage?
@@ -35,7 +37,12 @@ final class DockSceneView: NSView {
     private struct Drawn {
         var position = 0.0
         var isMirrored = false
+        var pose = DinoPose()
+        var unit = 0.0
     }
+
+    /// Nobody sees a movement of less than this, in art units: about half a point.
+    private static let smallestChange = 0.35
 
     private let mountains = CALayer()
     private let farFirs = DockSceneArt.farFirs.map { _ in CALayer() }
@@ -134,10 +141,12 @@ final class DockSceneView: NSView {
             self.time = time
             let poses = pair.update(at: time, elapsed: elapsed, reach: stage.reach, world: world)
 
-            // Each is drawn in every second frame. Its place changes together with its
+            // Each is drawn in every second frame at most. Its place changes together with its
             // picture: a planted foot would slide otherwise.
             tick += 1
-            for index in 0...1 where isFirst || tick % 2 == index { draw(index, poses[index], on: stage) }
+            for index in 0...1 where isFirst || tick % 2 == index {
+                draw(index, poses[index], on: stage, always: isFirst)
+            }
             placeDinos(on: stage)
             placeEffects(on: stage)
             showCar(isCarOnRoad)
@@ -152,7 +161,7 @@ final class DockSceneView: NSView {
             isCarOnRoad = false
             pair.wake(at: time, reach: stage.reach, firstScene: 0.5, world: world)
             let poses = pair.update(at: time, elapsed: 0, reach: stage.reach, world: world)
-            for index in 0...1 { draw(index, poses[index], on: stage) }
+            for index in 0...1 { draw(index, poses[index], on: stage, always: true) }
             placeDinos(on: stage)
             placeEffects(on: stage)
             showCar(false)
@@ -197,11 +206,25 @@ final class DockSceneView: NSView {
 
     // MARK: Dinosaurs
 
-    private func draw(_ index: Int, _ pose: DinoPose, on stage: DockStage) {
-        let dino = index == 0 ? pair.left : pair.right
-        let isTurned = cos(pose.yaw) < 0
-        drawn[index] = Drawn(position: dino.position, isMirrored: (dino.direction < 0) != isTurned)
-        dinos[index].contents = SceneBrush.image(DinoArt.frame, scale: stage.unit * Self.pixelScale) {
+    private var displaySpace: CGColorSpace {
+        guard let space = window?.colorSpace?.cgColorSpace, space.model == .rgb, space.supportsOutput else {
+            return SceneBrush.sRGB
+        }
+        return space
+    }
+
+    private func draw(_ index: Int, _ pose: DinoPose, on stage: DockStage, always: Bool) {
+        let dino = index == 0 ? pair.left : pair.right, old = drawn[index]
+        let isMirrored = (dino.direction < 0) != (cos(pose.yaw) < 0)
+        let change = abs(dino.position - old.position) + pose.change(from: old.pose)
+        guard always || change > Self.smallestChange || isMirrored != old.isMirrored || stage.unit != old.unit else {
+            return
+        }
+        drawn[index] = Drawn(position: dino.position, isMirrored: isMirrored, pose: pose, unit: stage.unit)
+        dinoPictures += 1
+        dinos[index].contents = SceneBrush.image(
+            DinoArt.frame, scale: stage.unit * Self.pixelScale, space: displaySpace
+        ) {
             DinoArt.draw($0, index == 0 ? .green : .pink, pose)
         }
     }

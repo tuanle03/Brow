@@ -21,11 +21,10 @@ final class DockTracker: DockReading {
     private static let timeout: Float = 0.05
 
     private var list: AXUIElement?
-    private var process: pid_t = 0
 
     func read(items: Bool) -> DockState? {
         guard let list = findList(), let frame = Self.frame(of: list), let main = NSScreen.screens.first else {
-            self.list = nil // the Dock may have restarted
+            self.list = nil // after a restart the Dock has a new one
             return nil
         }
         func flipped(_ rect: CGRect) -> CGRect {
@@ -53,12 +52,11 @@ final class DockTracker: DockReading {
     }
 
     private func findList() -> AXUIElement? {
+        if let list { return list }
         guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
             return nil
         }
-        if let list, dock.processIdentifier == process { return list }
-        process = dock.processIdentifier
-        let application = AXUIElementCreateApplication(process)
+        let application = AXUIElementCreateApplication(dock.processIdentifier)
         AXUIElementSetMessagingTimeout(application, Self.timeout)
         list = (Self.value(application, kAXChildrenAttribute) as? [AXUIElement])?.first { child in
             AXUIElementSetMessagingTimeout(child, Self.timeout)

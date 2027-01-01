@@ -135,6 +135,7 @@
 		3D8A9039CB32677DB3CDB507 /* SessionStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8027DC9707258E183769CB /* SessionStateTests.swift */; };
 		3E3954F521A76388B727F45C /* ClaudeEventMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD9C34B5867B8BAB2685BCA /* ClaudeEventMapping.swift */; };
 		40A9B33EB75A0A97145C2335 /* HookRuntimeContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED41C323283BA2A2C96D63C6 /* HookRuntimeContext.swift */; };
+		41C3D1082B6F54C62A0DD47E /* DinoArtTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D8D62C6F1529702484861D /* DinoArtTests.swift */; };
 		4215677FC2DABD122BB87F45 /* AgentSession+Presentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DF515AF9F54A0A8A2DF1DF5 /* AgentSession+Presentation.swift */; };
 		46B384D763D17E135F99C8A9 /* MarqueeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD8F4F749640EBD0BBDCEE73 /* MarqueeTests.swift */; };
 		478AFF8A8041AE756D73E19E /* IslandTextField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58C66EF2FC20010F5943D041 /* IslandTextField.swift */; };
@@ -511,6 +512,7 @@
 		8D20E6617C8AE31209FE902C /* SessionPhase.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionPhase.swift; sourceTree = "<group>"; };
 		8DF515AF9F54A0A8A2DF1DF5 /* AgentSession+Presentation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AgentSession+Presentation.swift"; sourceTree = "<group>"; };
 		9095869BFD9037EBD7DD3731 /* BridgePost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BridgePost.swift; sourceTree = "<group>"; };
+		91D8D62C6F1529702484861D /* DinoArtTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DinoArtTests.swift; sourceTree = "<group>"; };
 		91E4461733220EB7A9F5C0C1 /* DeviceBatteryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceBatteryTests.swift; sourceTree = "<group>"; };
 		93262C40AB76FA74A27E39FD /* DockSceneView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DockSceneView.swift; sourceTree = "<group>"; };
 		951A7602C96139497B2F49B6 /* UsageLimits.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UsageLimits.swift; sourceTree = "<group>"; };
@@ -1307,6 +1309,7 @@
 				51203D1295BB3011C13BED0F /* DinoTests.swift */,
 				31DA7F33C29E0959F55FC782 /* DockSceneViewTests.swift */,
 				544C39EEF58D308D10ECAD65 /* DockSceneControllerTests.swift */,
+				91D8D62C6F1529702484861D /* DinoArtTests.swift */,
 			);
 			name = BrowTests;
 			path = BrowTests;
@@ -1771,6 +1774,7 @@
 				0B30C1510DF2CD4EA316CA01 /* DinoTests.swift in Sources */,
 				54FA5CB89A78A52DB04749DA /* DockSceneViewTests.swift in Sources */,
 				06894CC617356FBAE39D7CDB /* DockSceneControllerTests.swift in Sources */,
+				41C3D1082B6F54C62A0DD47E /* DinoArtTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

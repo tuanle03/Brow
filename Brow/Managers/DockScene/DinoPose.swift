@@ -44,6 +44,26 @@ struct DinoPose {
     var tailYaw = 0.0
     /// Closes the eyes into a smile.
     var isHappy = false
+
+    /// About how far the part that differs most has moved, in art units.
+    func change(from old: DinoPose) -> Double {
+        guard isHappy == old.isHappy else { return .infinity }
+        func moved(_ foot: Foot, _ old: Foot) -> Double {
+            hypot(foot.x - old.x, foot.y - old.y) + 6 * abs(foot.angle - old.angle)
+        }
+        // An angle counts with the length of what it turns.
+        let trunk = abs(sink - old.sink) + 15 * (abs(pitch - old.pitch) + abs(yaw - old.yaw)) + abs(belly - old.belly)
+        let turn = abs(head - old.head) + abs(headYaw - old.headYaw)
+        let skull = hypot(neck.x - old.neck.x, neck.y - old.neck.y) + 15 * turn
+        let face = max(8 * abs(jaw - old.jaw), 10 * abs(lid - old.lid), hypot(gaze.x - old.gaze.x, gaze.y - old.gaze.y))
+        var bend = 0.0, tip = 0.0
+        for (joint, oldJoint) in zip(tail, old.tail) {
+            bend += joint - oldJoint
+            tip += 7 * bend
+        }
+        let end = abs(tip) + 15 * abs(tailYaw - old.tailYaw) + 8 * abs(stretch - old.stretch)
+        return max(moved(near, old.near), moved(far, old.far), trunk + max(skull + face, end, 6 * abs(arm - old.arm)))
+    }
 }
 
 /// A leg, bent so that it reaches from the hip to the foot.

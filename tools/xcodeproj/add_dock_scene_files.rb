@@ -17,7 +17,7 @@ FILES = {
     SceneBrush.swift DockSceneArt.swift DinoArt.swift DockSceneView.swift DockTracker.swift DockSceneController.swift
   ]],
   'BrowTests' => [%w[BrowTests], 'BrowTests', %w[
-    DockFixture.swift DockGroundTests.swift DinoTests.swift DockSceneViewTests.swift
+    DockFixture.swift DockGroundTests.swift DinoTests.swift DinoArtTests.swift DockSceneViewTests.swift
     DockSceneControllerTests.swift
   ]]
 }.freeze

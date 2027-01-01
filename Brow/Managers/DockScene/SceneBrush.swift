@@ -9,8 +9,12 @@ import AppKit
 
 struct SceneBrush {
     let context: CGContext
+    /// Pixels per art unit.
+    let scale: Double
+    /// Of the pixels. All colours are given in sRGB.
+    let space: CGColorSpace
 
-    private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     /// The dinosaurs are drawn many times a second with the same few colours.
     private static var gradients: [[UInt32]: CGGradient] = [:]
 
@@ -20,8 +24,12 @@ struct SceneBrush {
             blue: Double(hex & 255) / 255, alpha: alpha)
     }
 
-    /// - Parameter scale: pixels per art unit.
-    static func image(_ frame: CGRect, scale: Double, _ draw: (SceneBrush) -> Void) -> CGImage? {
+    /// - Parameters:
+    ///   - scale: pixels per art unit.
+    ///   - space: a picture in the colour space of its display does not have to be converted to be shown.
+    static func image(
+        _ frame: CGRect, scale: Double, space: CGColorSpace = sRGB, _ draw: (SceneBrush) -> Void
+    ) -> CGImage? {
         let width = max(1, Int((frame.width * scale).rounded(.up)))
         let height = max(1, Int((frame.height * scale).rounded(.up)))
         guard let context = CGContext(
@@ -31,7 +39,7 @@ struct SceneBrush {
         context.translateBy(x: 0, y: Double(height))
         context.scaleBy(x: scale, y: -scale)
         context.translateBy(x: -frame.minX, y: -frame.minY)
-        draw(SceneBrush(context: context))
+        draw(SceneBrush(context: context, scale: scale, space: space))
         return context.makeImage()
     }
 
@@ -68,6 +76,44 @@ struct SceneBrush {
         context.scaleBy(x: scaleX, y: 1)
         context.rotate(by: turn)
         draw()
+        context.restoreGState()
+    }
+
+    func transformed(by transform: CGAffineTransform, _ draw: () -> Void) {
+        context.saveGState()
+        context.concatenate(transform)
+        draw()
+        context.restoreGState()
+    }
+
+    // MARK: Stamps
+
+    private struct Stamp: Hashable {
+        let part: AnyHashable
+        let scale: Double
+        let space: CGColorSpace
+    }
+
+    private static var stamps: [Stamp: CGImage] = [:]
+    /// An open mouth and a wandering eye make many different heads.
+    private static let mostStamps = 60
+
+    /// Draws a stiff part. Its picture is kept and used again wherever the part moves or turns.
+    /// - Parameter part: has to tell apart everything that looks different.
+    func stamp(_ part: some Hashable, _ frame: CGRect, _ draw: (SceneBrush) -> Void) {
+        let key = Stamp(part: AnyHashable(part), scale: scale, space: space)
+        if Self.stamps[key] == nil {
+            if Self.stamps.count >= Self.mostStamps { Self.stamps = [:] }
+            Self.stamps[key] = Self.image(frame, scale: scale, space: space, draw)
+        }
+        guard let image = Self.stamps[key] else { return }
+
+        let size = CGSize(width: Double(image.width) / scale, height: Double(image.height) / scale)
+        context.saveGState()
+        context.interpolationQuality = .high
+        context.translateBy(x: frame.minX, y: frame.minY + size.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(origin: .zero, size: size))
         context.restoreGState()
     }
 
@@ -118,7 +164,7 @@ struct SceneBrush {
     }
 
     private static func makeGradient(_ colors: [CGColor]) -> CGGradient? {
-        CGGradient(colorsSpace: space, colors: colors as CFArray, locations: nil)
+        CGGradient(colorsSpace: sRGB, colors: colors as CFArray, locations: nil)
     }
 }
 
@@ -183,7 +229,7 @@ enum ScenePath {
 
     /// A tube of changing thickness through the circles, with round ends.
     static func tube(_ circles: [Circle]) -> CGPath {
-        let last = circles.count - 1
+        let last = circles.count - 1, steps = 6
         func circle(_ index: Int) -> Circle { circles[min(max(index, 0), last)] }
         func spline(_ a: Double, _ b: Double, _ c: Double, _ d: Double, _ u: Double) -> Double {
             0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u * u * u)
@@ -191,8 +237,8 @@ enum ScenePath {
         var course: [Circle] = []
         for index in 0..<last {
             let a = circle(index - 1), b = circle(index), c = circle(index + 1), d = circle(index + 2)
-            for part in 0..<8 {
-                let u = Double(part) / 8
+            for part in 0..<steps {
+                let u = Double(part) / Double(steps)
                 course.append((
                     spline(a.x, b.x, c.x, d.x, u), spline(a.y, b.y, c.y, d.y, u),
                     max(0.1, spline(a.radius, b.radius, c.radius, d.radius, u))))
@@ -209,8 +255,28 @@ enum ScenePath {
             right.append((here.x - acrossX, here.y - acrossY))
         }
         let start = course[0], end = course[course.count - 1]
-        return polygon(left + right.reversed())
-            .union(ellipse(start.x, start.y, start.radius, start.radius))
-            .union(ellipse(end.x, end.y, end.radius, end.radius))
+
+        /// In a sharp bend the inner side runs backwards and crosses itself.
+        func runsBackwards(_ side: [Point]) -> Bool {
+            (1..<course.count).contains { index in
+                let x = (side[index].x - side[index - 1].x) * (course[index].x - course[index - 1].x)
+                return x + (side[index].y - side[index - 1].y) * (course[index].y - course[index - 1].y) < 0
+            }
+        }
+        if runsBackwards(left) || runsBackwards(right) { // right for any shape, but it takes much longer
+            return polygon(left + right.reversed())
+                .union(ellipse(start.x, start.y, start.radius, start.radius))
+                .union(ellipse(end.x, end.y, end.radius, end.radius))
+        }
+
+        /// Half a circle from one side of an end to the other.
+        func cap(_ centre: Circle, from side: Point) -> [Point] {
+            let angle = atan2(side.y - centre.y, side.x - centre.x)
+            return (1..<8).map { step in
+                let turned = angle - .pi * Double(step) / 8
+                return (centre.x + centre.radius * cos(turned), centre.y + centre.radius * sin(turned))
+            }
+        }
+        return polygon(left + cap(end, from: left[left.count - 1]) + right.reversed() + cap(start, from: right[0]))
     }
 }

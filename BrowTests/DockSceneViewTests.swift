@@ -159,6 +159,36 @@ final class DockSceneViewTests: XCTestCase {
         }
     }
 
+    /// Someone who only breathes does not need 30 pictures a second, someone who runs does.
+    func testStandingTakesFewerPicturesThanMoving() {
+        let dock = DockFixture.dock(), view = makeView(for: dock)
+        var standing = (frames: 0, pictures: 0), moving = (frames: 0, pictures: 0)
+        for step in 0..<(14 * 60) {
+            let before = view.dinoPictures
+            view.update(dock, pointer: nil, time: 100 + Double(step) / 60, sinceShown: Double(step) / 60)
+            let new = view.dinoPictures - before
+            if view.pair.left.isIdle, view.pair.right.isIdle {
+                standing = (standing.frames + 1, standing.pictures + new)
+            } else if !view.pair.left.isIdle, !view.pair.right.isIdle {
+                moving = (moving.frames + 1, moving.pictures + new)
+            }
+        }
+        XCTAssertGreaterThan(standing.frames, 60)
+        XCTAssertGreaterThan(moving.frames, 60)
+        XCTAssertLessThan(Double(standing.pictures), 0.7 * Double(standing.frames))
+        XCTAssertGreaterThan(Double(moving.pictures), 0.8 * Double(moving.frames))
+    }
+
+    func testADockThatGrowsGetsNewPictures() {
+        let view = makeView(for: DockFixture.dock())
+        view.update(DockFixture.dock(), pointer: nil, time: 100, sinceShown: 0)
+        var larger = DockFixture.dock()
+        larger.bar.size.height += 20
+        let before = view.dinoPictures
+        for step in 1...2 { view.update(larger, pointer: nil, time: 100, sinceShown: Double(step) / 60) }
+        XCTAssertEqual(view.dinoPictures - before, 2)
+    }
+
     func testItPlaysWhileTheCarIsOnTheRoad() {
         let dock = DockFixture.dock(), view = makeView(for: dock)
         XCTAssertFalse(view.isPlaying)

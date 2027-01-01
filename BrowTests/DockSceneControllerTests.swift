@@ -76,10 +76,32 @@ final class DockSceneControllerTests: XCTestCase {
         XCTAssertEqual(controller.view?.frameBuilds, 2)
     }
 
+    private func checkTwice() {
+        for _ in 0..<2 {
+            time += 0.5
+            controller.check(at: time)
+        }
+    }
+
+    /// Seen on a real Dock: it is too busy to answer once in a while, mostly when it comes up.
+    func testAMissedAnswerDoesNotHideTheScene() {
+        controller.start()
+        for _ in 0..<3 {
+            dock.state = nil
+            time += 0.5
+            controller.check(at: time)
+            XCTAssertEqual(controller.mode, .still)
+            XCTAssertEqual(controller.window?.isVisible, true)
+            dock.state = state(raised: 0)
+            time += 0.5
+            controller.check(at: time)
+        }
+    }
+
     func testUnreadableDockHidesTheScene() {
         controller.start()
         dock.state = nil
-        controller.check()
+        checkTwice()
         XCTAssertEqual(controller.mode, .hidden)
         XCTAssertEqual(controller.window?.isVisible, false)
         XCTAssertNil(controller.problem)
@@ -88,9 +110,9 @@ final class DockSceneControllerTests: XCTestCase {
     func testSceneReturnsAfterTheDockRestarts() {
         controller.start()
         dock.state = nil
-        controller.check()
+        checkTwice()
         dock.state = state(raised: 0)
-        controller.check()
+        checkTwice()
         XCTAssertEqual(controller.mode, .still)
         XCTAssertEqual(controller.window?.isVisible, true)
     }
