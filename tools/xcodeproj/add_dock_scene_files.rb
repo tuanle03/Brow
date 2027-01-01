@@ -14,7 +14,7 @@ project = Xcodeproj::Project.open(File.join(ROOT, 'Brow.xcodeproj'))
 FILES = {
   'Brow' => [%w[Brow managers DockScene], 'Brow/Managers/DockScene', %w[
     DockGround.swift DockSceneMode.swift DinoPose.swift DinoWalk.swift Dino.swift DinoPair.swift
-    DockSceneArt.swift DinoArt.swift DockSceneView.swift DockTracker.swift DockSceneController.swift
+    SceneBrush.swift DockSceneArt.swift DinoArt.swift DockSceneView.swift DockTracker.swift DockSceneController.swift
   ]],
   'BrowTests' => [%w[BrowTests], 'BrowTests', %w[
     DockFixture.swift DockGroundTests.swift DinoTests.swift DockSceneViewTests.swift
