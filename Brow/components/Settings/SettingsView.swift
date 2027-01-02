@@ -712,17 +712,7 @@ struct HUD: View {
                             .foregroundStyle(.secondary)
 
                         HStack(spacing: 12) {
-                            Button("Open Accessibility Settings") {
-                                // Still attempt the helper-side TCC prompt for properly-signed builds.
-                                XPCHelperClient.shared.requestAccessibilityAuthorization()
-                                // Always open System Settings → Privacy & Security → Accessibility
-                                // so ad-hoc / unsigned builds (where the TCC prompt silently no-ops)
-                                // can still give the user a one-click path to grant the permission.
-                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
+                            OpenAccessibilitySettingsButton()
                         }
                     }
                     .padding(.top, 6)
@@ -1422,6 +1412,55 @@ struct Shelf: View {
 //    }
 //}
 
+private struct OpenAccessibilitySettingsButton: View {
+    var body: some View {
+        Button("Open Accessibility Settings") {
+            // Still attempt the helper-side TCC prompt for properly-signed builds.
+            XPCHelperClient.shared.requestAccessibilityAuthorization()
+            // Always open System Settings → Privacy & Security → Accessibility
+            // so ad-hoc / unsigned builds (where the TCC prompt silently no-ops)
+            // can still give the user a one-click path to grant the permission.
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        .buttonStyle(.borderedProminent)
+    }
+}
+
+private struct DockSceneSection: View {
+    @ObservedObject private var controller = DockSceneController.shared
+
+    var body: some View {
+        Section {
+            Defaults.Toggle(key: .showDockScene) {
+                Text("Show a scene behind the Dock")
+            }
+            switch controller.problem {
+            case .needsAccessibility:
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Brow needs Accessibility access to see where the Dock is.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    OpenAccessibilitySettingsButton()
+                }
+            case .dockOnTheSide:
+                Text("The scene needs the Dock at the bottom of the screen.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            case nil:
+                EmptyView()
+            }
+        } header: {
+            Text("Dock")
+        } footer: {
+            Text("Two dinosaurs and a race car on a road that opens over the icons. Your Dock itself is not changed.")
+                .foregroundStyle(.secondary)
+                .font(.caption)
+        }
+    }
+}
+
 struct Appearance: View {
     @ObservedObject var coordinator = BrowViewCoordinator.shared
     @Default(.mirrorShape) var mirrorShape
@@ -1455,6 +1494,8 @@ struct Appearance: View {
             } header: {
                 Text("General")
             }
+
+            DockSceneSection()
 
             Section {
                 Defaults.Toggle(key: .coloredSpectrogram) {

@@ -101,7 +101,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         cleanupDragDetectors()
         cleanupWindows()
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
-        MainActor.assumeIsolated { DisplayControlCenter.shared.stop() } // restores gamma if we dimmed
+        MainActor.assumeIsolated {
+            DisplayControlCenter.shared.stop() // restores gamma if we dimmed
+            DockSceneController.shared.stop()
+        }
     }
 
     @MainActor
@@ -377,6 +380,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         AttentionCenter.shared.start()
         DeviceBatteryCenter.shared.start()
+        DockSceneController.shared.start()
 
         KeyboardShortcuts.onKeyDown(for: .toggleSneakPeek) { [weak self] in
             guard let self = self else { return }
