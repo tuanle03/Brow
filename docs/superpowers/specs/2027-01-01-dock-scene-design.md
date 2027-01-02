@@ -29,9 +29,10 @@ pointer, so an icon never covers them. Trees and dinosaurs rise with the ground.
 **The car** passes every 16 seconds. The first time the Dock comes up the car goes
 first, the next time the dinosaurs do, and so on.
 
-**When it moves.** While the pointer is on the Dock, and until a scene that has
-begun is over. After that it is a still picture. This matters for a Dock that is
-always visible: without this rule Brow would be drawing all day.
+**When it moves.** A Dock that hides itself: whenever it is up, also when Mission
+Control brings it up without the pointer. A Dock that is always visible: while the
+pointer is on it, and until a scene that has begun is over. After that it is a
+still picture, or Brow would be drawing all day.
 
 **Still picture only** with Reduce Motion or in Low Power Mode.
 

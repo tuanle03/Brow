@@ -34,6 +34,7 @@ final class DockSceneController: NSObject, ObservableObject {
 
     private let reader: DockReading
     private let isTrusted: () -> Bool
+    private let hidesItself: () -> Bool
     private let pointer: () -> CGPoint
 
     private var isOn = false
@@ -57,10 +58,12 @@ final class DockSceneController: NSObject, ObservableObject {
 
     init(
         reader: DockReading = DockTracker(), isTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
+        hidesItself: @escaping () -> Bool = { DockTracker.hidesItself },
         pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }
     ) {
         self.reader = reader
         self.isTrusted = isTrusted
+        self.hidesItself = hidesItself
         self.pointer = pointer
     }
 
@@ -217,7 +220,8 @@ final class DockSceneController: NSObject, ObservableObject {
         }
         if mode == .hidden { mode = .still } // from here on the pointer can be on it
         mode = DockSceneMode.decide(
-            dock: dock, isOnScreen: true, pointerOnDock: isOnDock(pointer()), scenePlaying: view?.isPlaying ?? false,
+            dock: dock, isOnScreen: true, hidesItself: hidesItself(), pointerOnDock: isOnDock(pointer()),
+            scenePlaying: view?.isPlaying ?? false,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         draw(dock, on: screen, at: time)

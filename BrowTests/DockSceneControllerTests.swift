@@ -18,6 +18,7 @@ final class DockSceneControllerTests: XCTestCase {
 
     private let dock = FakeDock()
     private var isTrusted = true
+    private var hidesItself = false
     private var pointer = CGPoint(x: -10_000, y: -10_000)
     private var screen = CGRect.zero
     private var controller: DockSceneController!
@@ -29,7 +30,8 @@ final class DockSceneControllerTests: XCTestCase {
         dock.state = state(raised: 0)
         Defaults[.showDockScene] = true
         controller = DockSceneController(
-            reader: dock, isTrusted: { [unowned self] in isTrusted }, pointer: { [unowned self] in pointer })
+            reader: dock, isTrusted: { [unowned self] in isTrusted }, hidesItself: { [unowned self] in hidesItself },
+            pointer: { [unowned self] in pointer })
     }
 
     override func tearDown() async throws {
@@ -138,6 +140,27 @@ final class DockSceneControllerTests: XCTestCase {
         pointer.y = screen.midY
         dock.state = state(raised: -90)
         run(3)
+        XCTAssertEqual(controller.mode, .hidden)
+        XCTAssertFalse(controller.isAwake)
+    }
+
+    /// Mission Control brings up a hidden Dock while the pointer is somewhere else.
+    func testADockThatComesUpWithoutThePointerMoves() throws {
+        hidesItself = true
+        dock.state = state(raised: -90)
+        controller.start()
+        pointer = CGPoint(x: screen.midX, y: screen.midY)
+        dock.state = state(raised: 0)
+        checkTwice()
+        XCTAssertEqual(controller.mode, .moving)
+        XCTAssertTrue(controller.isAwake)
+        let view = try XCTUnwrap(controller.view), before = view.dinoPictures
+        run(20)
+        XCTAssertEqual(controller.mode, .moving)
+        XCTAssertGreaterThan(view.dinoPictures, before + 100)
+        // It hides again, and nothing keeps running.
+        dock.state = state(raised: -90)
+        run(0.1)
         XCTAssertEqual(controller.mode, .hidden)
         XCTAssertFalse(controller.isAwake)
     }

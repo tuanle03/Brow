@@ -48,12 +48,12 @@ final class DockGroundTests: XCTestCase {
 
 final class DockSceneModeTests: XCTestCase {
     private func mode(
-        dock: DockState? = DockFixture.dock(), isOnScreen: Bool = true, pointerOnDock: Bool = true,
-        scenePlaying: Bool = false, reduceMotion: Bool = false, lowPower: Bool = false
+        dock: DockState? = DockFixture.dock(), isOnScreen: Bool = true, hidesItself: Bool = false,
+        pointerOnDock: Bool = true, scenePlaying: Bool = false, reduceMotion: Bool = false, lowPower: Bool = false
     ) -> DockSceneMode {
         .decide(
-            dock: dock, isOnScreen: isOnScreen, pointerOnDock: pointerOnDock, scenePlaying: scenePlaying,
-            reduceMotion: reduceMotion, lowPower: lowPower)
+            dock: dock, isOnScreen: isOnScreen, hidesItself: hidesItself, pointerOnDock: pointerOnDock,
+            scenePlaying: scenePlaying, reduceMotion: reduceMotion, lowPower: lowPower)
     }
 
     func testHiddenWithoutADockToStandOn() {
@@ -65,6 +65,14 @@ final class DockSceneModeTests: XCTestCase {
     func testMovesWhileThePointerIsOnTheDock() {
         XCTAssertEqual(mode(), .moving)
         XCTAssertEqual(mode(pointerOnDock: false), .still)
+    }
+
+    /// Mission Control brings it up without the pointer, and never for long.
+    func testADockThatHidesItselfMovesWheneverItIsUp() {
+        XCTAssertEqual(mode(hidesItself: true, pointerOnDock: false), .moving)
+        XCTAssertEqual(mode(isOnScreen: false, hidesItself: true, pointerOnDock: false), .hidden)
+        XCTAssertEqual(mode(hidesItself: true, pointerOnDock: false, reduceMotion: true), .still)
+        XCTAssertEqual(mode(hidesItself: true, pointerOnDock: false, lowPower: true), .still)
     }
 
     func testASceneIsPlayedToItsEnd() {

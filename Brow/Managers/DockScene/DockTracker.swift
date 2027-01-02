@@ -22,6 +22,11 @@ final class DockTracker: DockReading {
 
     private var list: AXUIElement?
 
+    /// "Automatically hide and show the Dock" in System Settings, as it is now.
+    static var hidesItself: Bool {
+        CFPreferencesGetAppBooleanValue("autohide" as CFString, "com.apple.dock" as CFString, nil)
+    }
+
     func read(items: Bool) -> DockState? {
         guard let list = findList(), let frame = Self.frame(of: list), let main = NSScreen.screens.first else {
             self.list = nil // after a restart the Dock has a new one

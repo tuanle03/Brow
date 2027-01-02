@@ -10,11 +10,12 @@ enum DockSceneMode {
     case moving
 
     static func decide(
-        dock: DockState?, isOnScreen: Bool, pointerOnDock: Bool, scenePlaying: Bool,
+        dock: DockState?, isOnScreen: Bool, hidesItself: Bool, pointerOnDock: Bool, scenePlaying: Bool,
         reduceMotion: Bool, lowPower: Bool
     ) -> DockSceneMode {
         guard dock != nil, isOnScreen else { return .hidden }
         if reduceMotion || lowPower { return .still }
-        return pointerOnDock || scenePlaying ? .moving : .still
+        // A Dock that hides itself is never up for long. Mission Control brings it up without the pointer.
+        return hidesItself || pointerOnDock || scenePlaying ? .moving : .still
     }
 }
